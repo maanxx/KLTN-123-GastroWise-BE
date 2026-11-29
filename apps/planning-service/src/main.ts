@@ -42,7 +42,9 @@ async function bootstrap() {
   ].filter(Boolean) as string[];
 
   const customAllowed = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim())
+    ? process.env.ALLOWED_ORIGINS.split(',')
+        .map((o) => o.trim())
+        .filter((o) => o.length > 0 && o !== '*')
     : [];
 
   const allowedOrigins = Array.from(
@@ -51,16 +53,10 @@ async function bootstrap() {
 
   app.enableCors({
     origin: (origin, callback) => {
-      if (
-        !origin ||
-        allowedOrigins.includes(origin) ||
-        allowedOrigins.includes('*')
-      ) {
+      if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(
-          new Error(`Origin ${origin} not allowed by GastroWise CORS policy`),
-        );
+        callback(null, false);
       }
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
