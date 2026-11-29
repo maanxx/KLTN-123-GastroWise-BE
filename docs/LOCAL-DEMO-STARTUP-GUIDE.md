@@ -18,7 +18,7 @@ Gastrowise/
 └── KLTN-123-GastroWise-Mobile/    # Expo Mobile App (Metro / Expo Go)
 ```
 
-> **Branch Prerequisite:** Until open M12 integration PRs are merged into `main`, check out the verified integration PR branches in each repository before building.
+> **Branch Prerequisite:** Backend (`main` includes PR #31) and Mobile (`main` includes PR #1) already have the latest Gateway/CI fixes. Until remaining open M12 PRs (`BE #32`, `FE #13/#14`, `Admin-FE #2`, `AI #4/#5`) are merged into `main`, check out the active integration PR branches in Web User, Web Admin, Backend (`PR #32` for updated docs/templates), and AI before building.
 
 ---
 
@@ -44,7 +44,7 @@ Gastrowise/
    cp .env.example .env.docker.local
    ```
    Set strong local-only values for:
-   `MONGODB_ROOT_USERNAME`, `MONGODB_ROOT_PASSWORD`, `CORE_DB_USER`, `CORE_DB_PASSWORD`, `PLANNING_DB_USER`, `PLANNING_DB_PASSWORD`, `AI_DB_USER`, `AI_DB_PASSWORD`, `JWT_SECRET`, `INTERNAL_SERVICE_KEY`, `INTERNAL_AI_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and verify `CORE_DB_NAME_STAGING=gastro_core_test`, `PLANNING_DB_NAME_STAGING=gastro_planning_test`, `AI_MONGODB_DB_NAME=gastro_core_test`.
+   `MONGODB_ROOT_USERNAME`, `MONGODB_ROOT_PASSWORD`, `CORE_DB_USER`, `CORE_DB_PASSWORD`, `PLANNING_DB_USER`, `PLANNING_DB_PASSWORD`, `AI_DB_USER`, `AI_DB_PASSWORD`, `JWT_SECRET`, `INTERNAL_SERVICE_KEY`, `INTERNAL_AI_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, verify `CORE_DB_NAME_STAGING=gastro_core_test`, `PLANNING_DB_NAME_STAGING=gastro_planning_test`, `AI_MONGODB_DB_NAME=gastro_core_test`, and keep `ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3002,http://localhost:8080,http://localhost:8081,http://localhost:19006` (required because Nginx Gateway fails closed on CORS when unset).
 
 2. **Web User (`KLTN-123-GastroWise-FE/.env.local`):**
    ```env
