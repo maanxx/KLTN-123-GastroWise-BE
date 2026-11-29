@@ -91,6 +91,11 @@ jobs:
       - name: Run microservices test suite
         run: npm run test:microservices
 
+      - name: Run E2E local-only & credential-leak safety tests (Docker-independent)
+        run: |
+          npm run test:e2e:safety
+          npm run test:e2e:smoke:safety
+
   python-utility-check:
     name: Python Utility Scripts Syntax Check
     runs-on: ubuntu-latest
