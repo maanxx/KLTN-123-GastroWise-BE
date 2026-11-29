@@ -12,6 +12,7 @@ export class Restaurant {
   @Prop({ index: true }) // Thêm index để tìm kiếm nhanh hơn
   cityId: string;
   @Prop() diemTrungBinh: number;
+  @Prop({ required: false }) rating?: number;
   @Prop() diaChi: string;
   @Prop() gioMoCua: string;
   @Prop() giaCa: string;
@@ -108,6 +109,22 @@ export class Restaurant {
 
   @Prop({ required: false })
   _ratingNormalized?: boolean;
+
+  // --- M12.5 Imported Baseline vs User-Review Aggregate Separation ---
+  @Prop({ required: false })
+  importedRating?: number;
+
+  @Prop({ required: false })
+  importedRawRating?: number;
+
+  @Prop({ required: false })
+  importedRatingScale?: string;
+
+  @Prop({
+    required: false,
+    enum: ['imported', 'user_reviews', 'none'],
+  })
+  ratingSource?: 'imported' | 'user_reviews' | 'none';
 
   @Prop({ required: false })
   ingestionBatchId?: string;

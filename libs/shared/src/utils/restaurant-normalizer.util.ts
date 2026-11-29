@@ -142,8 +142,8 @@ export function normalizeRestaurantRating(
   // When a document is already marked normalized, clamp to [0, 5] without dividing again.
   if (alreadyNormalized) {
     const val =
-      toFiniteNumber(doc.rating) ??
       toFiniteNumber(doc.diemTrungBinh) ??
+      toFiniteNumber(doc.rating) ??
       recordedRaw;
     if (val === null) {
       return {

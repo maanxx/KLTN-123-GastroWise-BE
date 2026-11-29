@@ -20,7 +20,10 @@ import {
 import { CreateReviewDto } from './dto/create-review.dto';
 import { TasteDnaService } from '../taste-dna/taste-dna.service';
 import { InteractionsService } from '../interactions/interactions.service';
-import { formatRestaurantTagsString } from '@shared/utils/restaurant-normalizer.util';
+import {
+  formatRestaurantTagsString,
+  normalizeRestaurantRating,
+} from '@shared/utils/restaurant-normalizer.util';
 
 @Injectable()
 export class ReviewsService {
@@ -116,6 +119,7 @@ export class ReviewsService {
   // --- 2. Hàm tạo mới Review & Tự động Reinforce Taste DNA (TASK-P1-02) ---
   async create(createReviewDto: CreateReviewDto): Promise<Review> {
     let resolvedRestaurantId = createReviewDto.restaurantId;
+    let restaurantBeforeReview: any = null;
     if (
       !resolvedRestaurantId ||
       !Types.ObjectId.isValid(resolvedRestaurantId) ||
@@ -134,6 +138,7 @@ export class ReviewsService {
           `Invalid restaurant identifier "${String(createReviewDto.restaurantId)}"`,
         );
       }
+      restaurantBeforeReview = restaurant;
       resolvedRestaurantId = restaurant._id.toString();
     } else {
       const exists = await this.restaurantModel
@@ -144,6 +149,7 @@ export class ReviewsService {
           `Restaurant with ID "${resolvedRestaurantId}" not found`,
         );
       }
+      restaurantBeforeReview = exists;
     }
 
     const restObjId = new Types.ObjectId(resolvedRestaurantId);
@@ -191,7 +197,7 @@ export class ReviewsService {
     }
 
     // 1. Tự động tính toán lại điểm trung bình và số lượng review cho Nhà hàng
-    await this._recalculateRestaurantStats(restObjId);
+    await this._recalculateRestaurantStats(restObjId, restaurantBeforeReview);
 
     // 2. Ghi nhận sự kiện tương tác vào telemetry pipeline (TASK-P0-02)
     const userIdStr = createReviewDto.userId
@@ -433,12 +439,168 @@ export class ReviewsService {
     };
   }
 
+  private async _loadRestaurantDoc(
+    restaurantId: Types.ObjectId,
+  ): Promise<any | null> {
+    try {
+      const queryOrDoc = (this.restaurantModel as any)?.findById?.(
+        restaurantId,
+      );
+      if (!queryOrDoc) {
+        return null;
+      }
+      if (typeof queryOrDoc.exec === 'function') {
+        return await queryOrDoc.exec();
+      }
+      return await queryOrDoc;
+    } catch {
+      return null;
+    }
+  }
+
+  private _resolveRestaurantBaseline(restaurant: any): {
+    hasBaseline: boolean;
+    importedRating: number;
+    importedRawRating: number | null;
+    importedRatingScale: string | null;
+  } {
+    if (!restaurant || typeof restaurant !== 'object') {
+      return {
+        hasBaseline: false,
+        importedRating: 0,
+        importedRawRating: null,
+        importedRatingScale: null,
+      };
+    }
+
+    const rawObj =
+      typeof restaurant.toObject === 'function'
+        ? restaurant.toObject()
+        : { ...restaurant };
+
+    // 1. Use already snapshotted imported baseline whenever present
+    if (
+      typeof rawObj.importedRating === 'number' &&
+      Number.isFinite(rawObj.importedRating)
+    ) {
+      if (rawObj.importedRating > 0) {
+        return {
+          hasBaseline: true,
+          importedRating: rawObj.importedRating,
+          importedRawRating:
+            typeof rawObj.importedRawRating === 'number' &&
+            Number.isFinite(rawObj.importedRawRating)
+              ? rawObj.importedRawRating
+              : rawObj.importedRating,
+          importedRatingScale: rawObj.importedRatingScale || '5_point',
+        };
+      }
+      return {
+        hasBaseline: false,
+        importedRating: 0,
+        importedRawRating: null,
+        importedRatingScale: null,
+      };
+    }
+
+    const currentReviewsCount = Number(rawObj.reviewsCount ?? 0);
+    const hasPositiveDiem =
+      typeof rawObj.diemTrungBinh === 'number' &&
+      Number.isFinite(rawObj.diemTrungBinh) &&
+      rawObj.diemTrungBinh > 0;
+    const hasPositiveRating =
+      typeof rawObj.rating === 'number' &&
+      Number.isFinite(rawObj.rating) &&
+      rawObj.rating > 0;
+    const hasPositiveRaw =
+      typeof rawObj.rawRating === 'number' &&
+      Number.isFinite(rawObj.rawRating) &&
+      rawObj.rawRating > 0;
+
+    // 2. First review lifecycle on an imported/seeded restaurant (reviewsCount === 0)
+    if (
+      currentReviewsCount === 0 &&
+      (hasPositiveDiem || hasPositiveRating || hasPositiveRaw)
+    ) {
+      const baselineInput = hasPositiveDiem
+        ? rawObj
+        : hasPositiveRating
+          ? { ...rawObj, diemTrungBinh: rawObj.rating }
+          : { ...rawObj, diemTrungBinh: rawObj.rawRating };
+      const normalized = normalizeRestaurantRating(baselineInput);
+      if (normalized.rating > 0) {
+        return {
+          hasBaseline: true,
+          importedRating: normalized.rating,
+          importedRawRating: normalized.rawRating,
+          importedRatingScale: normalized.ratingScale,
+        };
+      }
+    }
+
+    // 3. Recovery path for legacy imported Foody restaurants that accumulated reviews
+    // before M12.5 added importedRating snapshotting
+    const hasStrongImportedProvenance =
+      Boolean(rawObj.externalSource) ||
+      rawObj.foodyReviewsCount !== undefined ||
+      rawObj.ratingScale === '10_point' ||
+      (hasPositiveRaw && rawObj.rawRating > 5);
+    if (
+      currentReviewsCount > 0 &&
+      hasPositiveRaw &&
+      hasStrongImportedProvenance
+    ) {
+      const recovered = normalizeRestaurantRating({
+        ...rawObj,
+        diemTrungBinh: rawObj.rawRating,
+        rating: undefined,
+        rawRating: undefined,
+        _ratingNormalized: false,
+        reviewsCount: 0,
+      });
+      if (recovered.rating > 0) {
+        return {
+          hasBaseline: true,
+          importedRating: recovered.rating,
+          importedRawRating: recovered.rawRating,
+          importedRatingScale: recovered.ratingScale,
+        };
+      }
+    }
+
+    return {
+      hasBaseline: false,
+      importedRating: 0,
+      importedRawRating: null,
+      importedRatingScale: null,
+    };
+  }
+
   private async _recalculateRestaurantStats(
     restaurantId: Types.ObjectId,
+    preLoadedRestaurant?: any,
   ): Promise<void> {
     try {
+      const restaurant =
+        preLoadedRestaurant ?? (await this._loadRestaurantDoc(restaurantId));
+      const baseline = this._resolveRestaurantBaseline(restaurant);
+      const shouldSnapshotBaseline =
+        restaurant && typeof restaurant.importedRating !== 'number';
+      const baselineSnapshotPatch = shouldSnapshotBaseline
+        ? {
+            importedRating: baseline.importedRating,
+            importedRawRating: baseline.importedRawRating,
+            importedRatingScale: baseline.importedRatingScale,
+          }
+        : {};
+
       const stats = await this.reviewModel.aggregate([
-        { $match: { restaurantId } },
+        {
+          $match: {
+            restaurantId,
+            status: { $nin: ['hidden', 'pending'] },
+          },
+        },
         {
           $group: {
             _id: '$restaurantId',
@@ -448,22 +610,57 @@ export class ReviewsService {
         },
       ]);
 
-      if (stats.length > 0) {
-        const rawAvg = stats[0].avgRating || 5.0;
-        const normalizedAvg = Number(rawAvg.toFixed(1));
+      if (stats.length > 0 && Number(stats[0].totalReviews) > 0) {
+        const rawAvg = Number(stats[0].avgRating);
+        const normalizedAvg = Number(
+          (Number.isFinite(rawAvg) ? rawAvg : 5.0).toFixed(1),
+        );
         await this.restaurantModel.updateOne(
           { _id: restaurantId },
           {
             $set: {
+              ...baselineSnapshotPatch,
               diemTrungBinh: normalizedAvg,
+              rating: normalizedAvg,
+              rawRating: normalizedAvg,
+              ratingScale: '5_point',
+              _ratingNormalized: true,
               reviewsCount: stats[0].totalReviews,
+              ratingSource: 'user_reviews',
+            },
+          },
+        );
+      } else if (baseline.hasBaseline) {
+        await this.restaurantModel.updateOne(
+          { _id: restaurantId },
+          {
+            $set: {
+              ...baselineSnapshotPatch,
+              diemTrungBinh: baseline.importedRating,
+              rating: baseline.importedRating,
+              rawRating: baseline.importedRawRating ?? baseline.importedRating,
+              ratingScale: baseline.importedRatingScale ?? '5_point',
+              _ratingNormalized: true,
+              reviewsCount: 0,
+              ratingSource: 'imported',
             },
           },
         );
       } else {
         await this.restaurantModel.updateOne(
           { _id: restaurantId },
-          { $set: { diemTrungBinh: 0, reviewsCount: 0 } },
+          {
+            $set: {
+              ...baselineSnapshotPatch,
+              diemTrungBinh: 0,
+              rating: 0,
+              rawRating: 0,
+              ratingScale: 'default',
+              _ratingNormalized: true,
+              reviewsCount: 0,
+              ratingSource: 'none',
+            },
+          },
         );
       }
     } catch (statErr: any) {
@@ -490,9 +687,21 @@ export class ReviewsService {
   }
 
   async updateReview(id: string, dto: any) {
-    return this.reviewModel
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException(`Invalid review ID format: ${id}`);
+    }
+    const updated = await this.reviewModel
       .findByIdAndUpdate(id, dto, { new: true, runValidators: true })
       .exec();
+    if (!updated) {
+      throw new NotFoundException(`Review #${id} not found`);
+    }
+    if (updated.restaurantId) {
+      await this._recalculateRestaurantStats(
+        new Types.ObjectId(updated.restaurantId.toString()),
+      );
+    }
+    return updated;
   }
 
   // --- 4. Hàm Quét và Cập nhật Review cũ (Công cụ Admin) ---
