@@ -106,6 +106,8 @@ cd KLTN-123-GastroWise-Mobile
 npm ci && npx expo start
 ```
 
+> For interactive Simulator / Emulator / Physical Device smoke walkthrough steps (login/logout, discovery, restaurant details, AI chat, itinerary generation, and route display), follow `KLTN-123-GastroWise-Mobile/docs/MOBILE_MANUAL_SMOKE_CHECKLIST.md`.
+
 ---
 
 ## 5. Safe Demo Account Creation (Isolated Local DB Only)
