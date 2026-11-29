@@ -24,6 +24,7 @@ describe('UsersService', () => {
     new: jest.fn().mockResolvedValue(mockUser),
     constructor: jest.fn().mockImplementation(() => mockUser),
     find: jest.fn(),
+    countDocuments: jest.fn(),
     findById: jest.fn(),
     findOne: jest.fn(),
     findByIdAndUpdate: jest.fn(),
@@ -155,6 +156,51 @@ describe('UsersService', () => {
 
       const result = await service.remove(mockUser._id.toString());
       expect(result).toEqual(mockUser);
+    });
+  });
+
+  // --- TEST FIND ALL (ADMIN FILTERING) ---
+  describe('findAll', () => {
+    const setupFindChain = (rows: any[], total: number) => {
+      mockUserModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          skip: jest.fn().mockReturnValue({
+            limit: jest.fn().mockReturnValue({
+              exec: jest.fn().mockResolvedValue(rows),
+            }),
+          }),
+        }),
+      });
+      mockUserModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(total),
+      });
+    };
+
+    it('matches canonical owner role (plus legacy merchant) and applies status filter', async () => {
+      setupFindChain([mockUser], 1);
+
+      const result = await service.findAll({
+        page: '1',
+        limit: '10',
+        role: 'owner',
+        status: 'banned',
+      });
+
+      expect(mockUserModel.find).toHaveBeenCalledWith({
+        role: { $in: ['owner', 'merchant'] },
+        status: 'banned',
+      });
+      expect(result.total).toBe(1);
+    });
+
+    it('ignores unsupported status values while keeping valid role filters', async () => {
+      setupFindChain([], 0);
+
+      await service.findAll({ role: 'admin', status: 'all' });
+
+      expect(mockUserModel.find).toHaveBeenCalledWith({
+        role: 'admin',
+      });
     });
   });
 });

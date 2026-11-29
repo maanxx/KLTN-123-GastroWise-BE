@@ -138,8 +138,11 @@ export class AuthController {
     if (!file) {
       throw new BadRequestException('File is required');
     }
+    const publicBaseUrl = (
+      process.env.PUBLIC_GATEWAY_URL || 'http://localhost:8080'
+    ).replace(/\/+$/, '');
     return {
-      picture: `http://localhost:3001/uploads/avatars/${file.filename}`,
+      picture: `${publicBaseUrl}/uploads/avatars/${file.filename}`,
     };
   }
 

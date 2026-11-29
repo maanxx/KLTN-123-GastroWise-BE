@@ -89,11 +89,14 @@ export class UsersService {
       ];
     }
     if (query.role && query.role !== 'all') {
-      if (query.role === 'owner') {
-        filter.role = 'merchant';
+      if (query.role === 'owner' || query.role === 'merchant') {
+        filter.role = { $in: ['owner', 'merchant'] };
       } else {
         filter.role = query.role;
       }
+    }
+    if (query.status === 'active' || query.status === 'banned') {
+      filter.status = query.status;
     }
 
     const [data, total] = await Promise.all([

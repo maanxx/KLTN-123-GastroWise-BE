@@ -31,4 +31,28 @@ describe('AuthController', () => {
   it('should be defined', () => {
     expect(controller).toBeDefined();
   });
+
+  it('uploadAvatar returns API Gateway URL instead of internal :3001 port', () => {
+    const prev = process.env.PUBLIC_GATEWAY_URL;
+    try {
+      delete process.env.PUBLIC_GATEWAY_URL;
+      const defaultRes = controller.uploadAvatar({
+        filename: 'avatar-1.png',
+      } as any);
+      expect(defaultRes.picture).toBe(
+        'http://localhost:8080/uploads/avatars/avatar-1.png',
+      );
+
+      process.env.PUBLIC_GATEWAY_URL = 'https://api.gastrowise.vn/';
+      const customRes = controller.uploadAvatar({
+        filename: 'avatar-2.png',
+      } as any);
+      expect(customRes.picture).toBe(
+        'https://api.gastrowise.vn/uploads/avatars/avatar-2.png',
+      );
+    } finally {
+      if (prev === undefined) delete process.env.PUBLIC_GATEWAY_URL;
+      else process.env.PUBLIC_GATEWAY_URL = prev;
+    }
+  });
 });
