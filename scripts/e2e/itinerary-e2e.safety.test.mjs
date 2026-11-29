@@ -202,9 +202,96 @@ test('inspects every repository and Docker Compose MongoDB environment variable'
     }),
   );
 
-  // Non-local E2E HTTP target must still be refused
+  // Non-local E2E HTTP target must still be refused without leaking rejected hostname
   assert.throws(
     () => assertSafeLocalE2eEnvironment('https://api.gastrowise.vn', {}),
-    /non-local host/i,
+    (err) => {
+      assert.match(err.message, /non-local host detected in E2E_BASE_URL/i);
+      assert.doesNotMatch(err.message, /api\.gastrowise\.vn/);
+      return true;
+    },
   );
+});
+
+test('hardens E2E_BASE_URL against malformed URLs, embedded credentials, unsupported protocols, and information leakage', () => {
+  const secretUser = 'e2eUrlUser';
+  const secretPass = 'E2eUrlSecret999!';
+  const querySecret = 'E2eQueryToken555';
+  const fragSecret = 'E2eFragToken333';
+  const remoteHost = 'prod.gastrowise.internal';
+
+  // Valid localhost / 127.0.0.1 HTTP & HTTPS targets remain accepted
+  assert.doesNotThrow(() =>
+    assertSafeLocalE2eEnvironment('http://127.0.0.1:8080', {}),
+  );
+  assert.doesNotThrow(() =>
+    assertSafeLocalE2eEnvironment('http://localhost:8080', {}),
+  );
+  assert.doesNotThrow(() =>
+    assertSafeLocalE2eEnvironment('https://localhost:8443', {}),
+  );
+  assert.doesNotThrow(() =>
+    assertSafeLocalE2eEnvironment('http://[::1]:8080', {}),
+  );
+
+  // Malformed E2E_BASE_URL must not leak supplied content
+  assert.throws(
+    () =>
+      assertSafeLocalE2eEnvironment(
+        `http://${secretUser}:${secretPass}@bad host:8080/?secret=${querySecret}#${fragSecret}`,
+        {},
+      ),
+    (err) => {
+      assert.match(err.message, /Invalid E2E_BASE_URL/i);
+      assert.doesNotMatch(err.message, new RegExp(secretUser));
+      assert.doesNotMatch(err.message, new RegExp(secretPass));
+      assert.doesNotMatch(err.message, new RegExp(querySecret));
+      assert.doesNotMatch(err.message, new RegExp(fragSecret));
+      return true;
+    },
+  );
+
+  // Embedded credentials even on localhost must be rejected without leaking them
+  assert.throws(
+    () =>
+      assertSafeLocalE2eEnvironment(
+        `http://${secretUser}:${secretPass}@127.0.0.1:8080`,
+        {},
+      ),
+    (err) => {
+      assert.match(err.message, /embedded URL credentials are forbidden in E2E_BASE_URL/i);
+      assert.doesNotMatch(err.message, new RegExp(secretUser));
+      assert.doesNotMatch(err.message, new RegExp(secretPass));
+      return true;
+    },
+  );
+
+  // Unsupported protocols must be rejected
+  for (const badProto of ['ftp://localhost:21', 'file:///etc/passwd', 'ws://127.0.0.1:8080']) {
+    assert.throws(
+      () => assertSafeLocalE2eEnvironment(badProto, {}),
+      (err) => {
+        assert.match(err.message, /unsupported URL protocol in E2E_BASE_URL/i);
+        assert.doesNotMatch(err.message, /\/etc\/passwd/);
+        return true;
+      },
+    );
+  }
+
+  // Remote host / private IP must not leak rejected hostname/IP or query secrets
+  for (const remote of [
+    `https://${remoteHost}?token=${querySecret}`,
+    `http://192.168.1.99:8080?token=${querySecret}`,
+  ]) {
+    assert.throws(
+      () => assertSafeLocalE2eEnvironment(remote, {}),
+      (err) => {
+        assert.match(err.message, /non-local host detected in E2E_BASE_URL/i);
+        assert.doesNotMatch(err.message, new RegExp(remoteHost));
+        assert.doesNotMatch(err.message, /192\.168\.1\.99/);
+        assert.doesNotMatch(err.message, new RegExp(querySecret));
+        return true;
+      },
+    );
+  }
 });
