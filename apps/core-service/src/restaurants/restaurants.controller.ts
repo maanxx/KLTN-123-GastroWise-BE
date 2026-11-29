@@ -14,9 +14,11 @@ import {
   UseInterceptors,
   UploadedFile,
   UseGuards,
+  Optional,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { JwtService } from '@nestjs/jwt';
 import { RestaurantsService } from './restaurants.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
@@ -33,7 +35,52 @@ import { parseValidCoordinatePair } from '@shared/utils/geo.utils';
 
 @Controller('restaurants')
 export class RestaurantsController {
-  constructor(private readonly restaurantsService: RestaurantsService) {}
+  constructor(
+    private readonly restaurantsService: RestaurantsService,
+    @Optional() private readonly jwtService?: JwtService,
+  ) {}
+
+  private extractActor(req: any): { userId?: string; role?: string } {
+    return {
+      userId: req?.user?.userId || req?.user?.sub,
+      role: req?.user?.role || 'user',
+    };
+  }
+
+  /**
+   * Cryptographically verifies an optional Bearer JWT for public discovery/chat
+   * personalization endpoints. Never trusts unverified Base64-decoded payloads.
+   */
+  private extractVerifiedUserId(req: any): string | undefined {
+    const authenticatedId = req?.user?.userId || req?.user?.sub;
+    if (typeof authenticatedId === 'string' && authenticatedId.trim()) {
+      return authenticatedId.trim();
+    }
+
+    const authHeader = req?.headers?.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return undefined;
+    }
+
+    const token = authHeader.slice('Bearer '.length).trim();
+    const secret = process.env.JWT_SECRET;
+    if (!token || !secret || !this.jwtService) {
+      return undefined;
+    }
+
+    try {
+      const payload = this.jwtService.verify<{ sub?: string }>(token, {
+        secret,
+        issuer: 'gastrowise-auth',
+        audience: 'gastrowise-api',
+      });
+      return typeof payload?.sub === 'string' && payload.sub.trim()
+        ? payload.sub.trim()
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /**
    * [TASK-SEC-02] Thêm quán mới (Yêu cầu quyền Admin hoặc Owner)
@@ -41,8 +88,11 @@ export class RestaurantsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'owner')
   @Post()
-  create(@Body() createRestaurantDto: CreateRestaurantDto) {
-    return this.restaurantsService.create(createRestaurantDto);
+  create(@Req() req: any, @Body() createRestaurantDto: CreateRestaurantDto) {
+    return this.restaurantsService.create(
+      createRestaurantDto,
+      this.extractActor(req),
+    );
   }
 
   // API Tìm kiếm bằng hình ảnh (Công khai cho người dùng khám phá)
@@ -181,8 +231,16 @@ export class RestaurantsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'owner')
   @Post(':id/menu')
-  createMenuItem(@Param('id') id: string, @Body() dto: CreateMenuItemDto) {
-    return this.restaurantsService.createMenuItem(id, dto);
+  createMenuItem(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: CreateMenuItemDto,
+  ) {
+    return this.restaurantsService.createMenuItem(
+      id,
+      dto,
+      this.extractActor(req),
+    );
   }
 
   /**
@@ -192,10 +250,15 @@ export class RestaurantsController {
   @Roles('admin', 'owner')
   @Patch('menu/:menuId')
   updateMenuItem(
+    @Req() req: any,
     @Param('menuId') menuId: string,
     @Body() dto: UpdateMenuItemDto,
   ) {
-    return this.restaurantsService.updateMenuItem(menuId, dto);
+    return this.restaurantsService.updateMenuItem(
+      menuId,
+      dto,
+      this.extractActor(req),
+    );
   }
 
   /**
@@ -204,8 +267,11 @@ export class RestaurantsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'owner')
   @Delete('menu/:menuId')
-  deleteMenuItem(@Param('menuId') menuId: string) {
-    return this.restaurantsService.deleteMenuItem(menuId);
+  deleteMenuItem(@Req() req: any, @Param('menuId') menuId: string) {
+    return this.restaurantsService.deleteMenuItem(
+      menuId,
+      this.extractActor(req),
+    );
   }
 
   @Get('weather-recommend')
@@ -230,20 +296,7 @@ export class RestaurantsController {
     @Query('maxPrice') maxPrice?: number,
     @Query('limit') limit?: number,
   ) {
-    let userId = req.user?.sub || req.user?._id || req.user?.id;
-    if (!userId && req.headers?.authorization) {
-      try {
-        const token = req.headers.authorization.split(' ')[1];
-        if (token) {
-          const payloadBase64 = token.split('.')[1];
-          const payloadJson = Buffer.from(payloadBase64, 'base64').toString(
-            'utf8',
-          );
-          const payload = JSON.parse(payloadJson);
-          userId = payload.sub || payload._id || payload.id;
-        }
-      } catch {}
-    }
+    const userId = this.extractVerifiedUserId(req);
 
     const effectiveLon = lon !== undefined && lon !== null ? lon : lng;
     return this.restaurantsService.getPersonalizedRecommendations(
@@ -289,10 +342,15 @@ export class RestaurantsController {
   @Roles('admin', 'owner')
   @Patch(':id')
   update(
+    @Req() req: any,
     @Param('id') id: string,
     @Body() updateRestaurantDto: UpdateRestaurantDto,
   ) {
-    return this.restaurantsService.update(id, updateRestaurantDto);
+    return this.restaurantsService.update(
+      id,
+      updateRestaurantDto,
+      this.extractActor(req),
+    );
   }
 
   /**
@@ -307,20 +365,7 @@ export class RestaurantsController {
 
   @Post('chat')
   async chat(@Req() req: any, @Body() body: ChatRestaurantDto) {
-    let userId = req.user?.sub || req.user?._id || req.user?.id;
-    if (!userId && req.headers?.authorization) {
-      try {
-        const token = req.headers.authorization.split(' ')[1];
-        if (token) {
-          const payloadBase64 = token.split('.')[1];
-          const payloadJson = Buffer.from(payloadBase64, 'base64').toString(
-            'utf8',
-          );
-          const payload = JSON.parse(payloadJson);
-          userId = payload.sub || payload._id || payload.id;
-        }
-      } catch {}
-    }
+    const userId = this.extractVerifiedUserId(req);
     return this.restaurantsService.chatWithAI(
       body.message,
       body.userLat,

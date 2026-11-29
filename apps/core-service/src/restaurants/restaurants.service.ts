@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Logger,
@@ -110,13 +111,61 @@ export class RestaurantsService {
     this.internalAiKey = key;
   }
 
+  /**
+   * Fail-closed restaurant ownership check for `owner` mutations.
+   * - `admin` role is explicitly permitted.
+   * - Non-admin actors require BOTH a non-empty actor userId and a matching restaurant.ownerId.
+   */
+  private assertRestaurantOwnership(
+    restaurant: { ownerId?: unknown } | null | undefined,
+    actor?: { userId?: string; role?: string },
+  ): void {
+    if (!actor) {
+      return;
+    }
+    const normalizedRole =
+      typeof actor.role === 'string' ? actor.role.trim().toLowerCase() : '';
+    if (normalizedRole === 'admin') {
+      return;
+    }
+
+    const normalizedActorId =
+      typeof actor.userId === 'string' ? actor.userId.trim() : '';
+    if (!normalizedActorId) {
+      throw new ForbiddenException(
+        'Access Denied: Missing authenticated actor identity.',
+      );
+    }
+
+    const rawOwnerId = restaurant?.ownerId;
+    const normalizedOwnerId =
+      rawOwnerId !== undefined && rawOwnerId !== null
+        ? String(rawOwnerId).trim()
+        : '';
+    if (!normalizedOwnerId) {
+      throw new ForbiddenException(
+        'Access Denied: Restaurant ownership cannot be verified.',
+      );
+    }
+
+    if (normalizedOwnerId !== normalizedActorId) {
+      throw new ForbiddenException(
+        'Access Denied: You do not own this restaurant.',
+      );
+    }
+  }
+
   async getMenuWithMeta(idOrSlug: string) {
     const restaurant = await this.findOne(idOrSlug);
     const filter = { restaurantId: restaurant._id };
+    const menuCursor = this.menuItemModel.find(filter);
+    const projectedMenuCursor =
+      typeof menuCursor.select === 'function'
+        ? menuCursor.select(DISH_PUBLIC_PROJECTION)
+        : menuCursor;
     const [dbCount, fetched] = await Promise.all([
       this.menuItemModel.countDocuments(filter).exec(),
-      this.menuItemModel
-        .find(filter)
+      projectedMenuCursor
         .sort({ isFeatured: -1, createdAt: -1 })
         .limit(MAX_MENU_LEGACY_LIMIT + 1)
         .exec(),
@@ -151,10 +200,14 @@ export class RestaurantsService {
     if (search) {
       filter.name = { $regex: escapeRegex(search.trim()), $options: 'i' };
     }
+    const allMenuCursor = this.menuItemModel.find(filter);
+    const projectedAllMenuCursor =
+      typeof allMenuCursor.select === 'function'
+        ? allMenuCursor.select(DISH_PUBLIC_PROJECTION)
+        : allMenuCursor;
     const [dbCount, fetched] = await Promise.all([
       this.menuItemModel.countDocuments(filter).exec(),
-      this.menuItemModel
-        .find(filter)
+      projectedAllMenuCursor
         .populate('restaurantId', 'tenQuan diaChi')
         .sort({ isFeatured: -1, createdAt: -1 })
         .limit(MAX_MENU_LEGACY_LIMIT + 1)
@@ -392,32 +445,34 @@ export class RestaurantsService {
     return this.mapDishToDTO(dish);
   }
 
-  async createMenuItem(restaurantId: string, dto: any) {
-    let targetRestId: string | null = null;
+  async createMenuItem(
+    restaurantId: string,
+    dto: any,
+    actor?: { userId?: string; role?: string },
+  ) {
+    let targetRest: any = null;
     if (restaurantId && Types.ObjectId.isValid(restaurantId)) {
-      const rest = await this.restaurantModel
+      targetRest = await this.restaurantModel
         .findById(restaurantId)
         .lean()
         .exec();
-      if (rest) {
-        targetRestId = rest._id.toString();
-      }
     } else if (restaurantId) {
-      const rest = await this.restaurantModel
+      targetRest = await this.restaurantModel
         .findOne({ slug: restaurantId })
         .lean()
         .exec();
-      if (rest) targetRestId = rest._id.toString();
     }
 
-    if (!targetRestId) {
+    if (!targetRest) {
       throw new NotFoundException(
         `Không tìm thấy nhà hàng "${restaurantId}" để thêm món ăn.`,
       );
     }
 
+    this.assertRestaurantOwnership(targetRest, actor);
+
     const item = new this.menuItemModel({
-      restaurantId: new Types.ObjectId(targetRestId),
+      restaurantId: new Types.ObjectId(String(targetRest._id)),
       name: dto.name,
       description: dto.description || '',
       price: Number(dto.price) || 0,
@@ -430,23 +485,74 @@ export class RestaurantsService {
     return item.save();
   }
 
-  async updateMenuItem(menuId: string, dto: any) {
+  async updateMenuItem(
+    menuId: string,
+    dto: any,
+    actor?: { userId?: string; role?: string },
+  ) {
+    if (!menuId || !Types.ObjectId.isValid(menuId)) {
+      throw new NotFoundException(`ID món ăn "${menuId}" không hợp lệ.`);
+    }
+    const existingItem = await this.menuItemModel.findById(menuId).lean().exec();
+    if (!existingItem) {
+      throw new NotFoundException(`Không tìm thấy món ăn với ID "${menuId}".`);
+    }
+    if (actor) {
+      const parentRestaurant = await this.restaurantModel
+        .findById(existingItem.restaurantId)
+        .lean()
+        .exec();
+      this.assertRestaurantOwnership(parentRestaurant, actor);
+    }
     return this.menuItemModel
       .findByIdAndUpdate(menuId, dto, { new: true, runValidators: true })
       .exec();
   }
 
-  async deleteMenuItem(menuId: string) {
+  async deleteMenuItem(
+    menuId: string,
+    actor?: { userId?: string; role?: string },
+  ) {
+    if (!menuId || !Types.ObjectId.isValid(menuId)) {
+      throw new NotFoundException(`ID món ăn "${menuId}" không hợp lệ.`);
+    }
+    const existingItem = await this.menuItemModel.findById(menuId).lean().exec();
+    if (!existingItem) {
+      throw new NotFoundException(`Không tìm thấy món ăn với ID "${menuId}".`);
+    }
+    if (actor) {
+      const parentRestaurant = await this.restaurantModel
+        .findById(existingItem.restaurantId)
+        .lean()
+        .exec();
+      this.assertRestaurantOwnership(parentRestaurant, actor);
+    }
     return this.menuItemModel.findByIdAndDelete(menuId).exec();
   }
 
-  async create(createRestaurantDto: any): Promise<RestaurantDocument> {
+  async create(
+    createRestaurantDto: any,
+    actor?: { userId?: string; role?: string },
+  ): Promise<RestaurantDocument> {
     const restaurantData: any = {
       ...createRestaurantDto,
       ...(createRestaurantDto.moTa && !createRestaurantDto.description
         ? { description: createRestaurantDto.moTa }
         : {}),
     };
+
+    if (actor && actor.role?.trim().toLowerCase() !== 'admin') {
+      const actorId =
+        typeof actor.userId === 'string' ? actor.userId.trim() : '';
+      if (!actorId || !Types.ObjectId.isValid(actorId)) {
+        throw new ForbiddenException(
+          'Access Denied: Valid authenticated owner identity is required.',
+        );
+      }
+      restaurantData.ownerId = new Types.ObjectId(actorId);
+      delete restaurantData.isVerified;
+      delete restaurantData.isFeatured;
+    }
 
     const hasLat =
       createRestaurantDto.lat !== undefined && createRestaurantDto.lat !== null;
@@ -1547,12 +1653,27 @@ export class RestaurantsService {
   async update(
     id: string,
     updateRestaurantDto: any,
+    actor?: { userId?: string; role?: string },
   ): Promise<RestaurantDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID nhà hàng "${id}" không hợp lệ.`);
     }
 
+    let existingForCheck: any = null;
+    if (actor) {
+      existingForCheck = await this.restaurantModel.findById(id).lean();
+      if (!existingForCheck) {
+        throw new NotFoundException(`Không tìm thấy nhà hàng với ID "${id}"`);
+      }
+      this.assertRestaurantOwnership(existingForCheck, actor);
+    }
+
     const dto = { ...updateRestaurantDto };
+    if (actor && actor.role?.trim().toLowerCase() !== 'admin') {
+      delete dto.isVerified;
+      delete dto.isFeatured;
+      delete dto.ownerId;
+    }
 
     // Đồng bộ & validate GeoJSON Point location khi lat/lon hoặc location được cập nhật
     if (dto.location !== undefined) {
@@ -1572,7 +1693,8 @@ export class RestaurantsService {
       if (dto.lat === null && dto.lon === null) {
         dto.location = null;
       } else {
-        const existing = await this.restaurantModel.findById(id).lean();
+        const existing =
+          existingForCheck ?? (await this.restaurantModel.findById(id).lean());
         if (!existing) {
           throw new NotFoundException(`Không tìm thấy nhà hàng với ID "${id}"`);
         }
