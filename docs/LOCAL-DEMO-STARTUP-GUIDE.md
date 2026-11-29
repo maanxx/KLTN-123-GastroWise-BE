@@ -18,7 +18,7 @@ Gastrowise/
 └── KLTN-123-GastroWise-Mobile/    # Expo Mobile App (Metro / Expo Go)
 ```
 
-> **Branch Prerequisite:** Backend (`main` includes PR #31) and Mobile (`main` includes PR #1) already have the latest Gateway/CI fixes. Until remaining open M12 PRs (`BE #32`, `FE #13/#14`, `Admin-FE #2`, `AI #4/#5`) are merged into `main`, check out the active integration PR branches in Web User, Web Admin, Backend (`PR #32` for updated docs/templates), and AI before building.
+> **Branch Prerequisite:** All five repositories (`BE`, `AI`, `FE`, `Admin-FE`, `Mobile`) have completed their M12 integration merges onto **`main`**. Clone or pull the latest **`main`** branch in every repository before starting.
 
 ---
 
