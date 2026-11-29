@@ -8,8 +8,9 @@
  *   - Flow A: Restaurant Discovery (list, keyword, location+budget, detail, menu)
  *   - Flow B: Dish Discovery (list, search/filter, detail, zero internal metadata leak)
  *   - Flow C: Food Recommendations (hybrid AI, dietary/budget, invalid 400)
- *   - Flow D: Authenticated Itinerary Lifecycle (login, generate, retrieve, reorder,
- *             recalculate, add/remove stop, ownership denial, unauth 401, delete & cleanup)
+ *   - Flow D: Authenticated Itinerary Lifecycle (login, profile, generate, list/retrieve,
+ *             reorder via stop_ids, recalculate via routing_mode, add via restaurant_id,
+ *             remove stop, status update, ownership denial 403, unauth 401, delete & cleanup)
  *
  * Usage:
  *   npm run test:e2e:frontend
@@ -91,6 +92,7 @@ async function main() {
       assert(res.status === 200, `Expected 200, got ${res.status}`);
       const acao = res.headers.get('access-control-allow-origin');
       const acac = res.headers.get('access-control-allow-credentials');
+      const vary = res.headers.get('vary') || '';
       assert(
         acao === 'http://localhost:3000',
         `Expected single Access-Control-Allow-Origin "http://localhost:3000", got "${acao}"`,
@@ -99,7 +101,11 @@ async function main() {
         acac === 'true',
         `Expected single Access-Control-Allow-Credentials "true", got "${acac}"`,
       );
-      return `HTTP 200 (ACAO=${acao}, ACAC=${acac})`;
+      assert(
+        vary.toLowerCase().includes('origin'),
+        `Expected Vary to include Origin, got "${vary}"`,
+      );
+      return `HTTP 200 (ACAO=${acao}, ACAC=${acac}, Vary=${vary})`;
     });
 
     await runCheck('Gateway & CORS', 'OPTIONS preflight for authenticated POST returns 204 with single CORS headers', async () => {
@@ -138,13 +144,29 @@ async function main() {
     // =========================================================================
     // FLOW A — RESTAURANT DISCOVERY
     // =========================================================================
-    await runCheck('Flow A: Restaurant', '1. List restaurants with pagination meta', async () => {
+    await runCheck('Flow A: Restaurant', '1. List restaurants with canonical pagination meta & DTO fields', async () => {
       const res = await httpRequest(BASE_URL, '/api/v1/restaurants?page=1&limit=10');
       assert(res.status === 200, `Expected 200, got ${res.status}`);
       assert(Array.isArray(res.json?.data) && res.json.data.length >= 2, 'Expected >= 2 restaurants');
-      assert(res.json?.meta?.page === 1 && res.json?.meta?.limit === 10, 'Invalid pagination meta');
+      assert(
+        res.json?.meta?.page === 1 &&
+          res.json?.meta?.limit === 10 &&
+          typeof res.json?.meta?.total === 'number' &&
+          typeof res.json?.meta?.totalPages === 'number',
+        'Invalid pagination meta',
+      );
+      const first = res.json.data[0];
+      assert(
+        typeof first.id === 'string' &&
+          typeof first.name === 'string' &&
+          typeof first.tenQuan === 'string' &&
+          typeof first.address === 'string' &&
+          typeof first.rating === 'number' &&
+          Array.isArray(first.cuisineTypes),
+        'Restaurant DTO missing expected canonical fields',
+      );
       localCandidates = res.json.data;
-      sampleRestaurantId = res.json.data[0].id;
+      sampleRestaurantId = first.id;
       return `HTTP 200 (total=${res.json.meta.total}, returned=${res.json.data.length})`;
     });
 
@@ -165,7 +187,7 @@ async function main() {
     await runCheck('Flow A: Restaurant', '4. Retrieve restaurant detail by ID', async () => {
       const res = await httpRequest(BASE_URL, `/api/v1/restaurants/${sampleRestaurantId}`);
       assert(res.status === 200, `Expected 200, got ${res.status}`);
-      assert(res.json?.id === sampleRestaurantId, 'Restaurant ID mismatch');
+      assert(res.json?.id === sampleRestaurantId && res.json?._id === sampleRestaurantId, 'Restaurant ID mismatch');
       assert(!res.text.includes('ingestionBatchId') && !res.text.includes('ownerId'), 'Internal fields leaked');
       return `HTTP 200 (${res.json.tenQuan})`;
     });
@@ -174,11 +196,19 @@ async function main() {
       const dishesRes = await httpRequest(BASE_URL, `/api/v1/restaurants/${sampleRestaurantId}/dishes?page=1&limit=10`);
       assert(dishesRes.status === 200, `Expected 200 on /dishes, got ${dishesRes.status}`);
       assert(
-        dishesRes.json.data.every((d) => d.restaurantId === sampleRestaurantId),
-        'Cross-restaurant dish leakage',
+        Array.isArray(dishesRes.json?.data) &&
+          typeof dishesRes.json?.meta?.total === 'number' &&
+          dishesRes.json.data.every((d) => d.restaurantId === sampleRestaurantId),
+        'Invalid paginated /dishes structure or cross-restaurant leakage',
       );
       const legacyRes = await httpRequest(BASE_URL, `/api/v1/restaurants/${sampleRestaurantId}/menu`);
       assert(legacyRes.status === 200, `Expected 200 on legacy /menu, got ${legacyRes.status}`);
+      assert(Array.isArray(legacyRes.json), 'Expected legacy /menu to return an array');
+      assert(
+        legacyRes.headers.get('deprecation') === 'true' &&
+          legacyRes.headers.get('x-legacy-endpoint') === 'true',
+        'Expected Deprecation and X-Legacy-Endpoint headers on legacy /menu',
+      );
       assert(
         !legacyRes.text.includes('sourceMetadata') && !legacyRes.text.includes('externalSourceId'),
         'Internal provenance leaked in legacy /menu response',
@@ -196,9 +226,24 @@ async function main() {
       );
       assert(listRes.status === 200, `Expected 200, got ${listRes.status}`);
       assert(listRes.json?.data?.length >= 1, 'Expected >= 1 dish');
+      assert(
+        typeof listRes.json?.meta?.total === 'number' && listRes.json?.meta?.page === 1,
+        'Invalid dish pagination meta',
+      );
       for (let i = 1; i < listRes.json.data.length; i += 1) {
         assert(listRes.json.data[i].price >= listRes.json.data[i - 1].price, 'Dishes not sorted ascending');
       }
+      const firstDish = listRes.json.data[0];
+      assert(
+        typeof firstDish.id === 'string' &&
+          typeof firstDish.restaurantId === 'string' &&
+          typeof firstDish.name === 'string' &&
+          typeof firstDish.price === 'number' &&
+          typeof firstDish.isAvailable === 'boolean' &&
+          typeof firstDish.isVegetarian === 'boolean' &&
+          Array.isArray(firstDish.tags),
+        'Dish DTO missing expected canonical fields',
+      );
       assert(
         !listRes.text.includes('sourceMetadata') &&
           !listRes.text.includes('externalSourceId') &&
@@ -206,16 +251,19 @@ async function main() {
           !listRes.text.includes('_ingestionContentDigest'),
         'Internal dish ingestion metadata leaked',
       );
-      sampleDishId = listRes.json.data[0].id;
+      sampleDishId = firstDish.id;
       return `HTTP 200 (total=${listRes.json.meta.total}, sortedAsc=true, sanitized=true)`;
     });
 
     await runCheck('Flow B: Dish', '3-4. Retrieve dish detail with zero internal metadata leakage', async () => {
       const res = await httpRequest(BASE_URL, `/api/v1/dishes/${sampleDishId}`);
       assert(res.status === 200, `Expected 200, got ${res.status}`);
-      assert(res.json?.id === sampleDishId, 'Dish ID mismatch');
+      assert(res.json?.id === sampleDishId && res.json?._id === sampleDishId, 'Dish ID mismatch');
       assert(
-        !res.text.includes('sourceMetadata') && !res.text.includes('externalSourceId'),
+        !res.text.includes('sourceMetadata') &&
+          !res.text.includes('externalSourceId') &&
+          !res.text.includes('ingestionBatchId') &&
+          !res.text.includes('_ingestionContentDigest'),
         'Internal metadata leaked in dish detail',
       );
       return `HTTP 200 (${res.json.name}, ${res.json.price} VND)`;
@@ -230,8 +278,26 @@ async function main() {
         '/api/v1/recommendations/food?keyword=Ph%E1%BB%9F&latitude=10.785&longitude=106.688&radiusKm=5&maxBudget=100000',
       );
       assert(res.status === 200, `Expected 200, got ${res.status}`);
-      assert(res.json?.meta?.strategy === 'hybrid' || res.json?.meta?.strategy === 'deterministic', 'Unexpected strategy');
+      assert(
+        res.json?.meta?.strategy === 'hybrid' || res.json?.meta?.strategy === 'deterministic',
+        'Unexpected recommendation strategy',
+      );
+      assert(
+        typeof res.json?.meta?.total === 'number' &&
+          typeof res.json?.meta?.limit === 'number' &&
+          res.json?.meta?.weights &&
+          typeof res.json.meta.weights.aiBlendWeight === 'number',
+        'Recommendation meta missing canonical fields (total, limit, strategy, weights)',
+      );
       assert(res.json?.data?.length >= 1, 'Expected >= 1 recommendation');
+      const rec = res.json.data[0];
+      assert(
+        rec.restaurant &&
+          Array.isArray(rec.recommendedDishes) &&
+          typeof rec.score === 'number' &&
+          Array.isArray(rec.reasons),
+        'Recommendation item missing canonical fields (restaurant, recommendedDishes, score, reasons)',
+      );
       return `HTTP 200 (strategy=${res.json.meta.strategy}, matches=${res.json.data.length})`;
     });
 
@@ -272,14 +338,24 @@ async function main() {
       return 'HTTP 401 (unauthenticated & forged JWT rejected)';
     });
 
-    await runCheck('Flow D: Itinerary', '2. Login ephemeral User A & User B and obtain valid JWTs', async () => {
+    await runCheck('Flow D: Itinerary', '2. Login ephemeral User A & User B and verify /auth/profile', async () => {
       userA = await createEphemeralTestUser(BASE_URL, 'fe-a', runId);
       userB = await createEphemeralTestUser(BASE_URL, 'fe-b', runId);
       testUsers.push(userA, userB);
-      return `Authenticated User A (${userA.id}) & User B (${userB.id})`;
+
+      const profileRes = await httpRequest(BASE_URL, '/api/v1/auth/profile', {
+        token: userA.accessToken,
+      });
+      assert(profileRes.status === 200, `Expected 200 on /auth/profile, got ${profileRes.status}`);
+      assert(String(profileRes.json?.id) === userA.id, 'Profile user ID mismatch');
+      assert(
+        !('password' in profileRes.json) && !('hashedRefreshToken' in profileRes.json),
+        'Sensitive auth fields leaked in /auth/profile',
+      );
+      return `Authenticated User A (${userA.id}) & User B (${userB.id}), profile verified`;
     });
 
-    await runCheck('Flow D: Itinerary', '3. Generate & retrieve itinerary via Gateway', async () => {
+    await runCheck('Flow D: Itinerary', '3. Generate, list, and retrieve itinerary via Gateway', async () => {
       const genRes = await httpRequest(BASE_URL, '/api/v1/itineraries/generate', {
         method: 'POST',
         token: userA.accessToken,
@@ -295,19 +371,47 @@ async function main() {
         },
       });
       assert(genRes.status === 201, `Expected 201, got ${genRes.status}: ${genRes.text}`);
+      assert(
+        genRes.json?.user_id === userA.id &&
+          genRes.json?.status === 'generated' &&
+          genRes.json?.routing_mode === 'motorbike' &&
+          typeof genRes.json?.total_cost === 'number',
+        'Generated itinerary response missing canonical snake_case fields',
+      );
       itineraryId = String(genRes.json._id || genRes.json.id);
       createdItineraries.push({ id: itineraryId, ownerToken: userA.accessToken });
       stops = genRes.json.stops;
       assert(Array.isArray(stops) && stops.length >= 2, 'Expected >= 2 stops');
+      assert(
+        typeof stops[0].stop_id === 'string' &&
+          typeof stops[0].restaurant_id === 'string' &&
+          typeof stops[0].order_index === 'number',
+        'Itinerary stop missing canonical snake_case fields',
+      );
+
+      const listRes = await httpRequest(BASE_URL, '/api/v1/itineraries', {
+        token: userA.accessToken,
+      });
+      assert(
+        listRes.status === 200 &&
+          Array.isArray(listRes.json) &&
+          listRes.json.some((it) => String(it._id) === itineraryId),
+        'Generated itinerary not returned in GET /api/v1/itineraries',
+      );
 
       const detailRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}`, {
         token: userA.accessToken,
       });
-      assert(detailRes.status === 200 && String(detailRes.json._id) === itineraryId, 'Retrieve detail failed');
-      return `HTTP 201 generated -> HTTP 200 retrieved (stops=${stops.length})`;
+      assert(
+        detailRes.status === 200 &&
+          String(detailRes.json._id) === itineraryId &&
+          detailRes.json.user_id === userA.id,
+        'Retrieve detail failed',
+      );
+      return `HTTP 201 generated -> list & detail HTTP 200 (stops=${stops.length})`;
     });
 
-    await runCheck('Flow D: Itinerary', '4-6. Reorder, recalculate, add stop, and remove stop', async () => {
+    await runCheck('Flow D: Itinerary', '4-6. Reorder (stop_ids), recalculate (routing_mode), add/remove stop (restaurant_id), & update status', async () => {
       const reversed = [...stops].reverse().map((s) => s.stop_id);
       const reorderRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}/reorder`, {
         method: 'PATCH',
@@ -315,6 +419,11 @@ async function main() {
         body: { stop_ids: reversed },
       });
       assert(reorderRes.status === 200, `Reorder failed: ${reorderRes.status}`);
+      const reorderedIds = reorderRes.json.stops.map((s) => s.stop_id);
+      assert(
+        JSON.stringify(reorderedIds) === JSON.stringify(reversed),
+        `Expected reordered stop_ids ${JSON.stringify(reversed)}, got ${JSON.stringify(reorderedIds)}`,
+      );
 
       const recalcRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}/recalculate`, {
         method: 'POST',
@@ -322,8 +431,15 @@ async function main() {
         body: { budget: 350000, routing_mode: 'car', start_time: '12:00' },
       });
       assert(recalcRes.status === 201 || recalcRes.status === 200, `Recalculate failed: ${recalcRes.status}`);
+      assert(
+        recalcRes.json?.budget === 350000 &&
+          recalcRes.json?.routing_mode === 'car' &&
+          recalcRes.json?.start_time === '12:00',
+        'Recalculate response did not persist updated budget/routing_mode/start_time',
+      );
 
-      const existingIds = new Set(stops.map((s) => s.restaurant_id));
+      const stopsBeforeAdd = recalcRes.json.stops.length;
+      const existingIds = new Set(recalcRes.json.stops.map((s) => s.restaurant_id));
       const nextCand = localCandidates.find((r) => !existingIds.has(r.id)) || localCandidates[0];
       const addRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}/stops`, {
         method: 'POST',
@@ -331,14 +447,36 @@ async function main() {
         body: { restaurant_id: nextCand.id },
       });
       assert(addRes.status === 201 || addRes.status === 200, `Add stop failed: ${addRes.status}`);
-      const addedStopId = addRes.json.stops[addRes.json.stops.length - 1].stop_id;
+      assert(
+        addRes.json?.stops?.length === stopsBeforeAdd + 1,
+        `Expected ${stopsBeforeAdd + 1} stops after add, got ${addRes.json?.stops?.length}`,
+      );
+      const addedStop = addRes.json.stops[addRes.json.stops.length - 1];
+      assert(addedStop.restaurant_id === nextCand.id, 'Added stop restaurant_id mismatch');
 
-      const remRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}/stops/${addedStopId}`, {
+      const remRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}/stops/${addedStop.stop_id}`, {
         method: 'DELETE',
         token: userA.accessToken,
       });
       assert(remRes.status === 200, `Remove stop failed: ${remRes.status}`);
-      return `reorder=200, recalculate=${recalcRes.status}, add=${addRes.status}, remove=200`;
+      assert(
+        remRes.json?.stops?.length === stopsBeforeAdd &&
+          !remRes.json.stops.some((s) => s.stop_id === addedStop.stop_id),
+        'Removed stop still present after DELETE',
+      );
+
+      const statusRes = await httpRequest(BASE_URL, `/api/v1/itineraries/${itineraryId}`, {
+        method: 'PATCH',
+        token: userA.accessToken,
+        body: { status: 'confirmed' },
+      });
+      assert(statusRes.status === 200, `Update status failed: ${statusRes.status}`);
+      assert(
+        statusRes.json?.status === 'confirmed' && statusRes.json?.confirmedBy === userA.id,
+        'Itinerary status update or audit trail mismatch',
+      );
+
+      return `reorder=200, recalculate=${recalcRes.status}, add=${addRes.status}, remove=200, status=200`;
     });
 
     await runCheck('Flow D: Itinerary', '7. Cross-user ownership denial (403) & owner delete (200 -> 404)', async () => {
@@ -364,19 +502,29 @@ async function main() {
       return 'Cross-user=403, Owner delete=200 -> post-delete=404';
     });
   } finally {
-    const cleanup = await cleanupEphemeralTestData({
-      baseUrl: BASE_URL,
-      createdItineraries,
-      testUsers,
-      checkDocker: CHECK_DOCKER,
-    });
-    results.push({
-      flow: 'Cleanup',
-      name: 'Remove ephemeral test records',
-      status: 'PASS',
-      durationMs: 0,
-      detail: `apiDeletedItineraries=${cleanup.apiDeletedItineraries}, mongoDeletedUsers=${cleanup.mongoDeletedUsers}, mongoDeletedItineraries=${cleanup.mongoDeletedItineraries}`,
-    });
+    try {
+      const cleanup = await cleanupEphemeralTestData({
+        baseUrl: BASE_URL,
+        createdItineraries,
+        testUsers,
+        checkDocker: CHECK_DOCKER,
+      });
+      results.push({
+        flow: 'Cleanup',
+        name: 'Remove ephemeral test records created by this run',
+        status: 'PASS',
+        durationMs: 0,
+        detail: `apiDeletedItineraries=${cleanup.apiDeletedItineraries}, mongoDeletedUsers=${cleanup.mongoDeletedUsers}, mongoDeletedItineraries=${cleanup.mongoDeletedItineraries}`,
+      });
+    } catch (cleanupErr) {
+      results.push({
+        flow: 'Cleanup',
+        name: 'Remove ephemeral test records created by this run',
+        status: 'FAIL',
+        durationMs: 0,
+        detail: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+      });
+    }
   }
 
   let passCount = 0;
