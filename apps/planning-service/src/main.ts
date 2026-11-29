@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { CorrelationIdMiddleware } from '@shared/utils/correlation-id.middleware';
+import { resolveCorsAllowedOrigins } from '@shared/utils/cors-origins.util';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -31,26 +32,7 @@ async function bootstrap() {
   // Global prefix for API versioning (aligns with Mobile /api/v1 prefix)
   app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
 
-  const defaultAllowedOrigins = [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'http://localhost:3003',
-    'http://localhost:8080',
-    'http://localhost:8081',
-    'http://localhost:19006',
-    process.env.FRONTEND_URL,
-  ].filter(Boolean) as string[];
-
-  const customAllowed = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(',')
-        .map((o) => o.trim())
-        .filter((o) => o.length > 0 && o !== '*')
-    : [];
-
-  const allowedOrigins = Array.from(
-    new Set([...defaultAllowedOrigins, ...customAllowed]),
-  );
+  const allowedOrigins = resolveCorsAllowedOrigins(process.env);
 
   app.enableCors({
     origin: (origin, callback) => {

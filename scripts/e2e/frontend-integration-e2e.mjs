@@ -136,9 +136,38 @@ async function main() {
       assert(res.status !== 500, `Foreign Origin triggered server 500: ${res.text}`);
       const acao = res.headers.get('access-control-allow-origin');
       const acac = res.headers.get('access-control-allow-credentials');
+      const acam = res.headers.get('access-control-allow-methods');
+      const acah = res.headers.get('access-control-allow-headers');
       assert(!acao, `Disallowed origin received ACAO: ${acao}`);
       assert(!acac, `Disallowed origin received ACAC: ${acac}`);
-      return `HTTP ${res.status} (ACAO omitted, ACAC omitted, no 500)`;
+      assert(!acam, `Disallowed origin received ACAM: ${acam}`);
+      assert(!acah, `Disallowed origin received ACAH: ${acah}`);
+      return `HTTP ${res.status} (all Access-Control-* omitted, no 500)`;
+    });
+
+    await runCheck('Gateway & CORS', 'Lookalike squatting Origin OPTIONS preflight is denied with 403 and no CORS headers', async () => {
+      const res = await httpRequest(BASE_URL, '/api/v1/auth/login', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://gastrowise-attacker.vercel.app',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'Authorization,Content-Type',
+        },
+      });
+      assert(res.status === 403, `Expected 403 for disallowed preflight, got ${res.status}`);
+      assert(
+        !res.headers.get('access-control-allow-origin'),
+        `Disallowed preflight received ACAO: ${res.headers.get('access-control-allow-origin')}`,
+      );
+      assert(
+        !res.headers.get('access-control-allow-credentials'),
+        `Disallowed preflight received ACAC: ${res.headers.get('access-control-allow-credentials')}`,
+      );
+      assert(
+        (res.headers.get('vary') || '').toLowerCase().includes('origin'),
+        `Expected Vary: Origin on 403 preflight, got "${res.headers.get('vary')}"`,
+      );
+      return 'HTTP 403 Forbidden (lookalike origin blocked; zero Access-Control-* headers)';
     });
 
     // =========================================================================
