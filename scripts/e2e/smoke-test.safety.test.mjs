@@ -197,24 +197,116 @@ test('validates all recognized MongoDB URI and host environment variable aliases
   }
 });
 
-test('rejects non-local or malformed SMOKE_BASE_URL targets', () => {
+test('rejects non-local, credential-bearing, unsupported-protocol, or malformed SMOKE_BASE_URL without leaking input', () => {
+  const secretUser = 'smokeUrlUser';
+  const secretPass = 'SmokeUrlSecret123!';
+  const querySecret = 'SmokeQueryToken987';
+  const fragSecret = 'SmokeFragSecret654';
+  const remoteHost = 'api.gastrowise.vn';
+  const privateIp = '10.0.0.5';
+
+  // Malformed SMOKE_BASE_URL must not leak supplied content
+  const malformedUrls = [
+    `not-a-url?token=${querySecret}#${fragSecret}`,
+    `://${secretUser}:${secretPass}@${remoteHost}/path?token=${querySecret}#${fragSecret}`,
+    `http://${secretUser}:${secretPass}@bad host:8080/?apiKey=${querySecret}#${fragSecret}`,
+    '',
+    '   ',
+  ];
+  for (const badUrl of malformedUrls) {
+    assert.throws(
+      () => assertSafeLocalSmokeConfig(badUrl, {}),
+      (err) => {
+        assert.match(err.message, /Invalid SMOKE_BASE_URL/i);
+        assert.doesNotMatch(err.message, new RegExp(secretUser));
+        assert.doesNotMatch(err.message, new RegExp(secretPass));
+        assert.doesNotMatch(err.message, new RegExp(querySecret));
+        assert.doesNotMatch(err.message, new RegExp(fragSecret));
+        assert.doesNotMatch(err.message, new RegExp(remoteHost));
+        return true;
+      },
+    );
+  }
+
+  // URL containing username/password must be rejected even on localhost / 127.0.0.1
+  const credentialUrls = [
+    `http://${secretUser}:${secretPass}@127.0.0.1:8080`,
+    `http://${secretUser}:${secretPass}@localhost:8080`,
+    `https://${secretUser}@localhost:8443`,
+    'http://@127.0.0.1:8080',
+  ];
+  for (const credUrl of credentialUrls) {
+    assert.throws(
+      () => assertSafeLocalSmokeConfig(credUrl, {}),
+      (err) => {
+        assert.match(err.message, /embedded URL credentials are forbidden in SMOKE_BASE_URL/i);
+        assert.doesNotMatch(err.message, new RegExp(secretUser));
+        assert.doesNotMatch(err.message, new RegExp(secretPass));
+        return true;
+      },
+    );
+  }
+
+  // Unsupported protocols must be rejected without leaking details
+  const unsupportedProtocolUrls = [
+    'ftp://localhost:21',
+    `file:///etc/passwd?secret=${querySecret}`,
+    'ws://127.0.0.1:8080',
+    `javascript:alert('${secretPass}')`,
+  ];
+  for (const protoUrl of unsupportedProtocolUrls) {
+    assert.throws(
+      () => assertSafeLocalSmokeConfig(protoUrl, {}),
+      (err) => {
+        assert.match(err.message, /unsupported URL protocol in SMOKE_BASE_URL/i);
+        assert.doesNotMatch(err.message, new RegExp(secretPass));
+        assert.doesNotMatch(err.message, new RegExp(querySecret));
+        assert.doesNotMatch(err.message, /\/etc\/passwd/);
+        return true;
+      },
+    );
+  }
+
+  // Remote hostname & private IP targets must be rejected without leaking host/IP/query
+  for (const remoteUrl of [
+    `https://${remoteHost}?token=${querySecret}#${fragSecret}`,
+    `http://${privateIp}:8080?key=${querySecret}`,
+  ]) {
+    assert.throws(
+      () => assertSafeLocalSmokeConfig(remoteUrl, {}),
+      (err) => {
+        assert.match(err.message, /non-local host detected in SMOKE_BASE_URL/i);
+        assert.doesNotMatch(err.message, new RegExp(remoteHost));
+        assert.doesNotMatch(err.message, /10\.0\.0\.5/);
+        assert.doesNotMatch(err.message, new RegExp(querySecret));
+        assert.doesNotMatch(err.message, new RegExp(fragSecret));
+        return true;
+      },
+    );
+  }
+
+  // Local URL with query string or fragment must be rejected without leaking secrets
   assert.throws(
-    () => assertSafeLocalSmokeConfig('https://api.gastrowise.vn', {}),
-    /non-local host/i,
-  );
-  assert.throws(
-    () => assertSafeLocalSmokeConfig('http://10.0.0.5:8080', {}),
-    /non-local host/i,
-  );
-  assert.throws(
-    () => assertSafeLocalSmokeConfig('not-a-url', {}),
-    /Invalid SMOKE_BASE_URL/i,
+    () =>
+      assertSafeLocalSmokeConfig(
+        `http://127.0.0.1:8080/?apiKey=${querySecret}#${fragSecret}`,
+        {},
+      ),
+    (err) => {
+      assert.match(err.message, /Invalid SMOKE_BASE_URL/i);
+      assert.doesNotMatch(err.message, new RegExp(querySecret));
+      assert.doesNotMatch(err.message, new RegExp(fragSecret));
+      return true;
+    },
   );
 });
 
-test('CLI subprocess exits non-zero and prints zero credentials on unsafe env vars', () => {
+test('CLI subprocess exits non-zero and prints zero credentials, query secrets, or rejected hosts on unsafe SMOKE_BASE_URL or Mongo env', () => {
   const secretPass = 'CliSmokeSecret444!';
-  const run = spawnSync(process.execPath, [SMOKE_SCRIPT_PATH], {
+  const querySecret = 'CliQuerySecret888';
+  const rejectedHost = 'internal-prod.gastrowise.vn';
+
+  const mongoRun = spawnSync(process.execPath, [SMOKE_SCRIPT_PATH], {
     encoding: 'utf8',
     env: {
       PATH: process.env.PATH || '',
@@ -223,10 +315,53 @@ test('CLI subprocess exits non-zero and prints zero credentials on unsafe env va
     },
   });
 
-  assert.notEqual(run.status, 0);
-  const combined = `${run.stdout || ''}\n${run.stderr || ''}`;
-  assert.match(combined, /BACKUP_MONGO_URI/);
-  assert.doesNotMatch(combined, new RegExp(secretPass));
-  assert.doesNotMatch(combined, /cliUser/);
-  assert.doesNotMatch(combined, /remote-backup\.example\.com/);
+  assert.notEqual(mongoRun.status, 0);
+  const mongoOut = `${mongoRun.stdout || ''}\n${mongoRun.stderr || ''}`;
+  assert.match(mongoOut, /BACKUP_MONGO_URI/);
+  assert.doesNotMatch(mongoOut, new RegExp(secretPass));
+  assert.doesNotMatch(mongoOut, /cliUser/);
+  assert.doesNotMatch(mongoOut, /remote-backup\.example\.com/);
+
+  // CLI subprocess with malformed SMOKE_BASE_URL carrying credentials & query secret
+  const malformedUrlRun = spawnSync(process.execPath, [SMOKE_SCRIPT_PATH], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH || '',
+      SMOKE_BASE_URL: `http://cliUrlUser:${secretPass}@bad host:8080/?token=${querySecret}`,
+    },
+  });
+  assert.notEqual(malformedUrlRun.status, 0);
+  const malformedOut = `${malformedUrlRun.stdout || ''}\n${malformedUrlRun.stderr || ''}`;
+  assert.match(malformedOut, /Invalid SMOKE_BASE_URL/);
+  assert.doesNotMatch(malformedOut, /cliUrlUser/);
+  assert.doesNotMatch(malformedOut, new RegExp(secretPass));
+  assert.doesNotMatch(malformedOut, new RegExp(querySecret));
+
+  // CLI subprocess with credential-bearing localhost SMOKE_BASE_URL
+  const credUrlRun = spawnSync(process.execPath, [SMOKE_SCRIPT_PATH], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH || '',
+      SMOKE_BASE_URL: `http://cliLocalUser:${secretPass}@127.0.0.1:8080`,
+    },
+  });
+  assert.notEqual(credUrlRun.status, 0);
+  const credOut = `${credUrlRun.stdout || ''}\n${credUrlRun.stderr || ''}`;
+  assert.match(credOut, /embedded URL credentials are forbidden in SMOKE_BASE_URL/);
+  assert.doesNotMatch(credOut, /cliLocalUser/);
+  assert.doesNotMatch(credOut, new RegExp(secretPass));
+
+  // CLI subprocess with remote SMOKE_BASE_URL must not echo rejected hostname or query token
+  const remoteUrlRun = spawnSync(process.execPath, [SMOKE_SCRIPT_PATH], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH || '',
+      SMOKE_BASE_URL: `https://${rejectedHost}/health?key=${querySecret}`,
+    },
+  });
+  assert.notEqual(remoteUrlRun.status, 0);
+  const remoteOut = `${remoteUrlRun.stdout || ''}\n${remoteUrlRun.stderr || ''}`;
+  assert.match(remoteOut, /non-local host detected in SMOKE_BASE_URL/);
+  assert.doesNotMatch(remoteOut, new RegExp(rejectedHost));
+  assert.doesNotMatch(remoteOut, new RegExp(querySecret));
 });

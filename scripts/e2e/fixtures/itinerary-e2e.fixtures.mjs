@@ -22,6 +22,8 @@ export const APPROVED_LOCAL_HOSTS = new Set([
   '[::1]',
 ]);
 
+export const APPROVED_HTTP_PROTOCOLS = new Set(['http:', 'https:']);
+
 export const APPROVED_LOCAL_MONGO_HOSTS = new Set([
   'localhost',
   '127.0.0.1',
@@ -193,6 +195,69 @@ export function parseAndAssertSafeLocalMongoUri(
 }
 
 /**
+ * Strictly validates a local HTTP/HTTPS base URL target without ever exposing
+ * raw URLs, credentials, query parameters, fragments, or rejected hostnames/IPs.
+ */
+export function assertSafeLocalHttpTarget(
+  baseUrl,
+  baseUrlEnvKey = 'E2E_BASE_URL',
+) {
+  if (typeof baseUrl !== 'string' || baseUrl.trim().length === 0) {
+    throw new Error(
+      `Invalid ${baseUrlEnvKey}: missing or empty local HTTP target URL.`,
+    );
+  }
+
+  const trimmed = baseUrl.trim();
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error(
+      `Invalid ${baseUrlEnvKey}: malformed local HTTP target URL.`,
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid ${baseUrlEnvKey}: malformed local HTTP target URL.`,
+    );
+  }
+
+  if (!APPROVED_HTTP_PROTOCOLS.has(parsed.protocol.toLowerCase())) {
+    throw new Error(
+      `Refusing E2E run: unsupported URL protocol in ${baseUrlEnvKey}. Only http: and https: are permitted.`,
+    );
+  }
+
+  const afterScheme = trimmed.slice(`${parsed.protocol}//`.length);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const rawAuthority =
+    authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+
+  if (parsed.username || parsed.password || rawAuthority.includes('@')) {
+    throw new Error(
+      `Refusing E2E run: embedded URL credentials are forbidden in ${baseUrlEnvKey}.`,
+    );
+  }
+
+  const normalizedHost = normalizeHostToken(parsed.hostname);
+  if (!APPROVED_LOCAL_HOSTS.has(normalizedHost)) {
+    throw new Error(
+      `Refusing E2E run: non-local host detected in ${baseUrlEnvKey}. Only localhost / 127.0.0.1 targets are permitted.`,
+    );
+  }
+
+  if (parsed.search || parsed.hash) {
+    throw new Error(
+      `Invalid ${baseUrlEnvKey}: query parameters and fragments are not permitted in local target URL.`,
+    );
+  }
+
+  return parsed.origin;
+}
+
+/**
  * Validates the local E2E HTTP target AND every MongoDB URI / host environment variable
  * present in `env`.
  *
@@ -204,18 +269,7 @@ export function assertSafeLocalE2eEnvironment(
   env = process.env,
   { requireMongoUri = false, baseUrlEnvKey = 'E2E_BASE_URL' } = {},
 ) {
-  let parsed;
-  try {
-    parsed = new URL(baseUrl);
-  } catch {
-    throw new Error(`Invalid ${baseUrlEnvKey}: "${baseUrl}"`);
-  }
-
-  if (!APPROVED_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new Error(
-      `Refusing E2E run against non-local host "${parsed.hostname}". Only localhost / 127.0.0.1 targets are permitted.`,
-    );
-  }
+  assertSafeLocalHttpTarget(baseUrl, baseUrlEnvKey);
 
   const uriKeysToInspect = new Set(KNOWN_MONGO_URI_ENV_KEYS);
   const hostKeysToInspect = new Set(KNOWN_MONGO_HOST_ENV_KEYS);
