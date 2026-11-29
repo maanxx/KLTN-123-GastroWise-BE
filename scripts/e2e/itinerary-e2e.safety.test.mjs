@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import {
   DEFAULT_E2E_BASE_URL,
   KNOWN_MONGO_URI_ENV_KEYS,
@@ -7,6 +10,9 @@ import {
   assertSafeLocalMongoHost,
   parseAndAssertSafeLocalMongoUri,
 } from './fixtures/itinerary-e2e.fixtures.mjs';
+
+const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
+const FRONTEND_E2E_SCRIPT = join(CURRENT_DIR, 'frontend-integration-e2e.mjs');
 
 test('allows approved local MongoDB URI hosts: localhost, 127.0.0.1, [::1]', () => {
   const localCases = [
@@ -294,4 +300,51 @@ test('hardens E2E_BASE_URL against malformed URLs, embedded credentials, unsuppo
       },
     );
   }
+});
+
+test('frontend-integration-e2e CLI subprocess exits non-zero without leaking secrets on unsafe E2E_BASE_URL or Atlas MONGODB_URI', () => {
+  const secretPass = 'FrontendSubprocessSecret!42';
+
+  // 1. Unsafe Atlas MONGODB_URI
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [FRONTEND_E2E_SCRIPT], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH || '',
+          E2E_BASE_URL: 'http://127.0.0.1:8080',
+          MONGODB_URI: `mongodb+srv://atlasUser:${secretPass}@cluster0.mongodb.net/prod`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    (err) => {
+      assert.notEqual(err.status, 0);
+      const combined = `${err.stdout || ''}\n${err.stderr || ''}`;
+      assert.match(combined, /mongodb\+srv:\/\/.*forbidden in MONGODB_URI/i);
+      assert.doesNotMatch(combined, new RegExp(secretPass));
+      assert.doesNotMatch(combined, /cluster0\.mongodb\.net/);
+      return true;
+    },
+  );
+
+  // 2. Unsafe remote E2E_BASE_URL with embedded credentials
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [FRONTEND_E2E_SCRIPT], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH || '',
+          E2E_BASE_URL: `https://admin:${secretPass}@api.gastrowise.vn?key=${secretPass}`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    (err) => {
+      assert.notEqual(err.status, 0);
+      const combined = `${err.stdout || ''}\n${err.stderr || ''}`;
+      assert.match(combined, /embedded URL credentials are forbidden in E2E_BASE_URL/i);
+      assert.doesNotMatch(combined, new RegExp(secretPass));
+      assert.doesNotMatch(combined, /api\.gastrowise\.vn/);
+      return true;
+    },
+  );
 });
