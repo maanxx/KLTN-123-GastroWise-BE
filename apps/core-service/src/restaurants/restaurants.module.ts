@@ -16,6 +16,7 @@ import {
 import { HttpModule } from '@nestjs/axios';
 import { TasteDnaModule } from '../taste-dna/taste-dna.module';
 import { InteractionsModule } from '../interactions/interactions.module';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { InteractionsModule } from '../interactions/interactions.module';
     HttpModule,
     TasteDnaModule,
     InteractionsModule,
+    AuthModule,
   ],
   controllers: [
     RestaurantsController,
