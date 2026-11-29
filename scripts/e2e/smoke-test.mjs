@@ -2,9 +2,12 @@
 /**
  * GastroWise M10.11 — Reproducible Local End-to-End Backend Smoke Test Suite
  *
- * Strictly local-only:
+ * Strictly local-only (delegates to shared M10.12 local-only safety guard):
  * - Refuses non-localhost SMOKE_BASE_URL targets.
- * - Refuses any MongoDB Atlas / remote URI in environment variables.
+ * - Strictly parses every recognized MongoDB URI/host env var against an explicit
+ *   local/Docker allowlist (rejects remote mongodb://, Atlas mongodb+srv://,
+ *   private remote IPs, mixed local/remote seedlists, and malformed URIs without
+ *   leaking credentials or raw connection strings).
  * - Performs read-only HTTP & health/isolation assertions (zero DB mutations).
  *
  * Usage:
@@ -13,6 +16,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { assertSafeLocalE2eEnvironment } from './fixtures/itinerary-e2e.fixtures.mjs';
 
 const BASE_URL = (process.env.SMOKE_BASE_URL || 'http://127.0.0.1:8080').replace(
   /\/+$/,
@@ -21,33 +27,15 @@ const BASE_URL = (process.env.SMOKE_BASE_URL || 'http://127.0.0.1:8080').replace
 const CHECK_DOCKER = process.env.SMOKE_CHECK_DOCKER === 'true';
 const REQUEST_TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS || 8000);
 
-const APPROVED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-
-function assertSafeLocalSmokeConfig() {
-  let parsed;
-  try {
-    parsed = new URL(BASE_URL);
-  } catch {
-    throw new Error(`Invalid SMOKE_BASE_URL: "${BASE_URL}"`);
-  }
-
-  if (!APPROVED_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
-    throw new Error(
-      `Refusing smoke test against non-local host "${parsed.hostname}". Only localhost / 127.0.0.1 targets are permitted.`,
-    );
-  }
-
-  for (const key of ['MONGODB_URI', 'MONGODB_URI_CORE', 'MONGODB_URI_PLANNING']) {
-    const val = process.env[key];
-    if (
-      typeof val === 'string' &&
-      (val.includes('mongodb+srv://') || val.toLowerCase().includes('mongodb.net'))
-    ) {
-      throw new Error(
-        `Refusing smoke test while Atlas/remote URI is present in ${key}. Use isolated local Docker env only.`,
-      );
-    }
-  }
+export function assertSafeLocalSmokeConfig(
+  baseUrl = BASE_URL,
+  env = process.env,
+  options = {},
+) {
+  return assertSafeLocalE2eEnvironment(baseUrl, env, {
+    ...options,
+    baseUrlEnvKey: 'SMOKE_BASE_URL',
+  });
 }
 
 const results = [];
@@ -410,7 +398,22 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`[FAIL] Fatal smoke-test error: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
-});
+function isExecutedDirectly() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    const invokedUrl = pathToFileURL(realpathSync(process.argv[1])).href;
+    const moduleUrl = pathToFileURL(realpathSync(new URL(import.meta.url))).href;
+    return invokedUrl === moduleUrl;
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
+}
+
+if (isExecutedDirectly()) {
+  main().catch((err) => {
+    console.error(`[FAIL] Fatal smoke-test error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
+}

@@ -39,7 +39,10 @@ export const KNOWN_MONGO_URI_ENV_KEYS = Object.freeze([
   'BACKUP_MONGO_URI',
 ]);
 
-export const KNOWN_MONGO_HOST_ENV_KEYS = Object.freeze(['MONGO_HOST']);
+export const KNOWN_MONGO_HOST_ENV_KEYS = Object.freeze([
+  'MONGO_HOST',
+  'MONGODB_HOST',
+]);
 
 export const DEFAULT_E2E_BASE_URL = 'http://127.0.0.1:8080';
 
@@ -199,13 +202,13 @@ export function parseAndAssertSafeLocalMongoUri(
 export function assertSafeLocalE2eEnvironment(
   baseUrl = DEFAULT_E2E_BASE_URL,
   env = process.env,
-  { requireMongoUri = false } = {},
+  { requireMongoUri = false, baseUrlEnvKey = 'E2E_BASE_URL' } = {},
 ) {
   let parsed;
   try {
     parsed = new URL(baseUrl);
   } catch {
-    throw new Error(`Invalid E2E_BASE_URL: "${baseUrl}"`);
+    throw new Error(`Invalid ${baseUrlEnvKey}: "${baseUrl}"`);
   }
 
   if (!APPROVED_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
@@ -215,9 +218,13 @@ export function assertSafeLocalE2eEnvironment(
   }
 
   const uriKeysToInspect = new Set(KNOWN_MONGO_URI_ENV_KEYS);
+  const hostKeysToInspect = new Set(KNOWN_MONGO_HOST_ENV_KEYS);
   for (const key of Object.keys(env || {})) {
-    if (/MONGO.*URI/i.test(key)) {
+    if (/MONGO.*(URI|URL)/i.test(key)) {
       uriKeysToInspect.add(key);
+    }
+    if (/MONGO(DB)?_HOST$/i.test(key)) {
+      hostKeysToInspect.add(key);
     }
   }
 
@@ -242,7 +249,7 @@ export function assertSafeLocalE2eEnvironment(
     );
   }
 
-  for (const hostKey of KNOWN_MONGO_HOST_ENV_KEYS) {
+  for (const hostKey of hostKeysToInspect) {
     const hostVal = env?.[hostKey];
     if (hostVal === undefined || hostVal === null) {
       continue;
