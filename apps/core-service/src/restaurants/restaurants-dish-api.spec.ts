@@ -728,14 +728,15 @@ describe('M10.5 Restaurant & Dish Read APIs', () => {
       );
       const conf = fs.readFileSync(nginxConfPath, 'utf8');
 
-      // Core Service upstream & /api/v1/* routing (preserves query strings)
-      expect(conf).toContain('server core-service:3001');
+      // Dynamic Docker DNS resolver & Core Service /api/v1/* routing (preserves query strings)
+      expect(conf).toContain('resolver 127.0.0.11');
+      expect(conf).toContain('set $core_upstream http://core-service:3001;');
       expect(conf).toContain('location /api/v1/');
-      expect(conf).toContain('proxy_pass http://core_service;');
+      expect(conf).toContain('proxy_pass $core_upstream;');
       // Planning Service isolated to /api/v1/itineraries
-      expect(conf).toContain('server planning-service:3003');
+      expect(conf).toContain('set $planning_upstream http://planning-service:3003;');
       expect(conf).toContain('location /api/v1/itineraries');
-      expect(conf).toContain('proxy_pass http://planning_service;');
+      expect(conf).toContain('proxy_pass $planning_upstream;');
       // Legacy non-versioned rewrite includes both restaurants and dishes
       expect(conf).toMatch(
         /location ~ \^\/\(auth\|users\|restaurants\|dishes\|/,
