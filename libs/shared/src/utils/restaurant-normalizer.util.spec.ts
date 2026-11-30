@@ -176,6 +176,20 @@ describe('restaurant-normalizer.util (M10.1)', () => {
         ratingScale: 'ambiguous',
         isAmbiguous: true,
       });
+
+      const updatedNormalized = normalizeRestaurantRating({
+        diemTrungBinh: 2.0,
+        rating: 4.5,
+        rawRating: 2.0,
+        ratingScale: '5_point',
+        _ratingNormalized: true,
+      });
+      expect(updatedNormalized).toEqual({
+        rating: 2.0,
+        rawRating: 2.0,
+        ratingScale: '5_point',
+        isAmbiguous: false,
+      });
     });
   });
 

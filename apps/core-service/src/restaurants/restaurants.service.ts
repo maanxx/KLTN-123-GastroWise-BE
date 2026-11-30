@@ -1159,6 +1159,21 @@ export class RestaurantsService {
     const normalizedTags = normalizeRestaurantTags(r.tags);
     const formattedTags = formatRestaurantTagsString(r.tags);
 
+    const reviewsCount =
+      typeof r.reviewsCount === 'number' && Number.isFinite(r.reviewsCount)
+        ? r.reviewsCount
+        : 0;
+    const inferredRatingSource: 'imported' | 'user_reviews' | 'none' =
+      r.ratingSource === 'imported' ||
+      r.ratingSource === 'user_reviews' ||
+      r.ratingSource === 'none'
+        ? r.ratingSource
+        : reviewsCount > 0
+          ? 'user_reviews'
+          : normalizedRating > 0 && ratingScale !== 'default'
+            ? 'imported'
+            : 'none';
+
     return {
       id: r._id ? r._id.toString() : r.id,
       _id: r._id ? r._id.toString() : r.id,
@@ -1181,6 +1196,11 @@ export class RestaurantsService {
       rawRating,
       ratingScale,
       isAmbiguousRating,
+      reviewsCount,
+      ratingSource: inferredRatingSource,
+      ...(typeof r.importedRating === 'number'
+        ? { importedRating: r.importedRating }
+        : {}),
       priceRange: r.giaCa || r.priceRange || '30.000đ - 150.000đ',
       giaCa: r.giaCa || r.priceRange || '30.000đ - 150.000đ',
       openingHours:
