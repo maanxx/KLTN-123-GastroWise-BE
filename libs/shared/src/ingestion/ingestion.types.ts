@@ -84,6 +84,10 @@ export interface NormalizedRestaurantCandidate {
   rawRating?: number;
   ratingScale: RatingScaleKind;
   _ratingNormalized: boolean;
+  importedRating?: number;
+  importedRawRating?: number;
+  importedRatingScale?: string;
+  ratingSource?: 'imported' | 'user_reviews' | 'none';
   diemKhongGian?: number;
   diemViTri?: number;
   diemChatLuong?: number;

@@ -17,6 +17,7 @@ import {
   IngestionValidationIssue,
   LegacyNormalizedKeyBackfillResult,
   NormalizedRestaurantCandidate,
+  ParsedRawRecord,
   RejectedRecordSample,
   RESTAURANTS_COLLECTION,
 } from './ingestion.types';
@@ -52,6 +53,11 @@ export interface RunIngestionOptions {
   targetUriRedacted?: string;
   now?: Date;
   maxDedupResultsPerChunkFactor?: number;
+  normalizeRecord?: (
+    parsed: ParsedRawRecord,
+    batchId: string,
+    source: string,
+  ) => RecordNormalizationOutcome;
 }
 
 export type RecoveryAction = 'auto' | 'complete' | 'compensate';
@@ -90,6 +96,10 @@ const BACKUP_TRACKED_KEYS = [
   'rawRating',
   'ratingScale',
   '_ratingNormalized',
+  'importedRating',
+  'importedRawRating',
+  'importedRatingScale',
+  'ratingSource',
   'diemKhongGian',
   'diemViTri',
   'diemChatLuong',
@@ -104,6 +114,8 @@ const BACKUP_TRACKED_KEYS = [
   'slug',
   'contactPhone',
   'status',
+  'requiresManualReview',
+  'quarantineReason',
   'normalizedNameAddressKey',
   'updatedAt',
 ] as const;
@@ -307,6 +319,24 @@ function buildInsertRestaurantDoc(
     doc.diemTrungBinh = candidate.diemTrungBinh;
   }
   if (candidate.rawRating !== undefined) doc.rawRating = candidate.rawRating;
+  if (candidate.importedRating !== undefined) {
+    doc.importedRating = candidate.importedRating;
+  }
+  if (candidate.importedRawRating !== undefined) {
+    doc.importedRawRating = candidate.importedRawRating;
+  }
+  if (candidate.importedRatingScale !== undefined) {
+    doc.importedRatingScale = candidate.importedRatingScale;
+  }
+  if (candidate.ratingSource !== undefined) {
+    doc.ratingSource = candidate.ratingSource;
+  }
+  if (candidate.requiresManualReview !== undefined) {
+    doc.requiresManualReview = candidate.requiresManualReview;
+  }
+  if (candidate.quarantineReason !== undefined) {
+    doc.quarantineReason = candidate.quarantineReason;
+  }
   if (candidate.diemKhongGian !== undefined) {
     doc.diemKhongGian = candidate.diemKhongGian;
   }
@@ -378,6 +408,24 @@ function buildSafeUpdateSetPayload(
     }
     updateSet.ratingScale = candidate.ratingScale;
     updateSet._ratingNormalized = candidate._ratingNormalized;
+    if (candidate.importedRating !== undefined) {
+      updateSet.importedRating = candidate.importedRating;
+    }
+    if (candidate.importedRawRating !== undefined) {
+      updateSet.importedRawRating = candidate.importedRawRating;
+    }
+    if (candidate.importedRatingScale !== undefined) {
+      updateSet.importedRatingScale = candidate.importedRatingScale;
+    }
+    if (candidate.ratingSource !== undefined) {
+      updateSet.ratingSource = candidate.ratingSource;
+    }
+  }
+  if (candidate.requiresManualReview !== undefined) {
+    updateSet.requiresManualReview = candidate.requiresManualReview;
+  }
+  if (candidate.quarantineReason !== undefined) {
+    updateSet.quarantineReason = candidate.quarantineReason;
   }
 
   if (candidate.diemKhongGian !== undefined) {
@@ -432,6 +480,10 @@ const TARGETED_LOOKUP_PROJECTION = {
   rawRating: 1,
   ratingScale: 1,
   _ratingNormalized: 1,
+  importedRating: 1,
+  importedRawRating: 1,
+  importedRatingScale: 1,
+  ratingSource: 1,
   diemKhongGian: 1,
   diemViTri: 1,
   diemChatLuong: 1,
@@ -446,6 +498,8 @@ const TARGETED_LOOKUP_PROJECTION = {
   slug: 1,
   contactPhone: 1,
   status: 1,
+  requiresManualReview: 1,
+  quarantineReason: 1,
   reviewsCount: 1,
   ownerId: 1,
   isVerified: 1,
@@ -661,12 +715,10 @@ export async function runRestaurantIngestionPipeline(
     missing_address_count: 0,
   };
 
+  const normalizeFn =
+    options.normalizeRecord || validateAndNormalizeRestaurantRecord;
   for (const parsed of parsedRecords) {
-    const outcome = validateAndNormalizeRestaurantRecord(
-      parsed,
-      batchId,
-      source,
-    );
+    const outcome = normalizeFn(parsed, batchId, source);
 
     if (!outcome.candidate) {
       metrics.rejected_count += 1;
