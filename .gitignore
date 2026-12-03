@@ -79,3 +79,11 @@ task_plan.md
 scratchpad_*.md
 *.temp.md
 
+# Temporary legacy database datasets
+temp/
+.temp/
+
+# Database archives
+*.archive
+*.archive.gz
+
