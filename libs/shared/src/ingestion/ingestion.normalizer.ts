@@ -28,6 +28,132 @@ export interface RecordNormalizationOutcome {
   missingAddress: boolean;
 }
 
+export interface UpstreamStatusResolution {
+  status: 'open' | 'closed' | 'pending';
+  requiresManualReview: boolean;
+  quarantineReason?: string;
+  issue?: IngestionValidationIssue;
+}
+
+/**
+ * Maps upstream Foody/ShopeeFood status fields into Core's enum (`open | closed | pending`)
+ * with fail-closed quarantine semantics:
+ * - `IsActive === false` is NEVER mapped to `open` (maps to `closed` + manual review).
+ * - Unverified numeric `RestaurantStatus` (e.g. `2`) is NEVER inferred as `open`.
+ * - Unknown status strings fail closed to `closed` + manual review so unverified
+ *   records do not leak into public discovery (`status: { $ne: 'closed' }`).
+ */
+export function resolveUpstreamRestaurantStatus(
+  payload: Record<string, unknown>,
+  recordIndex: number,
+  externalSourceId?: string,
+): UpstreamStatusResolution {
+  if (payload.IsActive === false) {
+    return {
+      status: 'closed',
+      requiresManualReview: true,
+      quarantineReason: 'UPSTREAM_INACTIVE_OR_UNVERIFIED_STATUS',
+      issue: {
+        recordIndex,
+        field: 'IsActive/RestaurantStatus',
+        errorCode: 'UPSTREAM_INACTIVE_OR_UNVERIFIED_STATUS',
+        reason:
+          'Upstream record has IsActive=false; mapped to closed and quarantined for manual review instead of open.',
+        severity: 'warning',
+        sourceId: externalSourceId,
+        originalValue: {
+          IsActive: payload.IsActive,
+          RestaurantStatus: payload.RestaurantStatus,
+        },
+      },
+    };
+  }
+
+  if (typeof payload.status === 'string' && payload.status.trim()) {
+    const normalized = payload.status.trim().toLowerCase();
+    if (normalized === 'open') {
+      return { status: 'open', requiresManualReview: false };
+    }
+    if (normalized === 'closed') {
+      return {
+        status: 'closed',
+        requiresManualReview: true,
+        quarantineReason: 'UPSTREAM_CLOSED_STATUS',
+      };
+    }
+    if (normalized === 'pending') {
+      return {
+        status: 'pending',
+        requiresManualReview: true,
+        quarantineReason: 'UPSTREAM_PENDING_STATUS',
+      };
+    }
+    return {
+      status: 'closed',
+      requiresManualReview: true,
+      quarantineReason: 'UNKNOWN_UPSTREAM_STATUS',
+      issue: {
+        recordIndex,
+        field: 'status',
+        errorCode: 'UNKNOWN_UPSTREAM_STATUS',
+        reason: `Unknown upstream status "${normalized}"; quarantined as closed for manual review.`,
+        severity: 'warning',
+        sourceId: externalSourceId,
+        originalValue: payload.status,
+      },
+    };
+  }
+
+  if (payload.RestaurantStatus !== undefined && payload.RestaurantStatus !== null) {
+    if (payload.IsActive === true && payload.RestaurantStatus === 1) {
+      return { status: 'open', requiresManualReview: false };
+    }
+    if (payload.RestaurantStatus === 3) {
+      return {
+        status: 'closed',
+        requiresManualReview: true,
+        quarantineReason: 'UPSTREAM_CLOSED_STATUS',
+      };
+    }
+    return {
+      status: 'closed',
+      requiresManualReview: true,
+      quarantineReason: 'UNVERIFIED_RESTAURANT_STATUS',
+      issue: {
+        recordIndex,
+        field: 'RestaurantStatus',
+        errorCode: 'UNVERIFIED_RESTAURANT_STATUS',
+        reason: `Upstream RestaurantStatus=${String(payload.RestaurantStatus)} cannot be verified as open without IsActive=true and known active code; quarantined as closed for manual review.`,
+        severity: 'warning',
+        sourceId: externalSourceId,
+        originalValue: {
+          IsActive: payload.IsActive,
+          RestaurantStatus: payload.RestaurantStatus,
+        },
+      },
+    };
+  }
+
+  if (payload.IsActive === true) {
+    return { status: 'open', requiresManualReview: false };
+  }
+
+  return {
+    status: 'closed',
+    requiresManualReview: true,
+    quarantineReason: 'MISSING_UPSTREAM_STATUS',
+    issue: {
+      recordIndex,
+      field: 'IsActive/RestaurantStatus/status',
+      errorCode: 'MISSING_UPSTREAM_STATUS',
+      reason:
+        'Upstream status fields (IsActive, RestaurantStatus, status) are missing; quarantined as closed for manual review.',
+      severity: 'warning',
+      sourceId: externalSourceId,
+    },
+  };
+}
+
 export function isSupportedIngestionSource(source: string): boolean {
   const normalized = source.trim().toLowerCase();
   return (SUPPORTED_INGESTION_SOURCES as readonly string[]).includes(
@@ -848,9 +974,16 @@ export function validateAndNormalizeRestaurantRecord(
     });
   }
 
-  // Status (respect IsActive=false as 'closed')
-  const status: 'open' | 'closed' =
-    payload.IsActive === false ? 'closed' : 'open';
+  // Status (fail-closed: never map IsActive=false or unverified RestaurantStatus to 'open')
+  const statusResolution = resolveUpstreamRestaurantStatus(
+    payload,
+    recordIndex,
+    externalSourceId,
+  );
+  if (statusResolution.issue) {
+    warnings.push(statusResolution.issue);
+  }
+  const status = statusResolution.status;
 
   const sourceMetadata: Record<string, unknown> = {};
   for (const key of [
@@ -860,6 +993,7 @@ export function validateAndNormalizeRestaurantRecord(
     'crawlerSource',
     'RestaurantStatus',
     'IsActive',
+    'IsDelete',
   ]) {
     if (payload[key] !== undefined) {
       sourceMetadata[key] = payload[key];
@@ -895,6 +1029,8 @@ export function validateAndNormalizeRestaurantRecord(
     slug,
     contactPhone: phoneResult.normalized,
     status,
+    requiresManualReview: statusResolution.requiresManualReview,
+    quarantineReason: statusResolution.quarantineReason,
     ingestionBatchId: batchId,
     rawPreserved: {
       name: rawName ? redactSensitiveDiagnosticString(rawName) : undefined,

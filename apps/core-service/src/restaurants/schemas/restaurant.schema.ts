@@ -84,6 +84,12 @@ export class Restaurant {
   })
   status: string;
 
+  @Prop({ required: false, default: false })
+  requiresManualReview?: boolean;
+
+  @Prop({ required: false })
+  quarantineReason?: string;
+
   // --- Nghiệp vụ Quản trị Nhà hàng (Admin & AI Badges) ---
   @Prop({ default: false })
   isVerified: boolean; // Quán ăn uy tín đã xác thực

@@ -84,6 +84,10 @@ export interface NormalizedRestaurantCandidate {
   rawRating?: number;
   ratingScale: RatingScaleKind;
   _ratingNormalized: boolean;
+  importedRating?: number;
+  importedRawRating?: number;
+  importedRatingScale?: string;
+  ratingSource?: 'imported' | 'user_reviews' | 'none';
   diemKhongGian?: number;
   diemViTri?: number;
   diemChatLuong?: number;
@@ -99,6 +103,8 @@ export interface NormalizedRestaurantCandidate {
   slug: string;
   contactPhone: string;
   status: 'open' | 'closed' | 'pending';
+  requiresManualReview?: boolean;
+  quarantineReason?: string;
   ingestionBatchId: string;
   rawPreserved?: PreservedRawRestaurantFields;
 }
