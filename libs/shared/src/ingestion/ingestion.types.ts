@@ -99,6 +99,8 @@ export interface NormalizedRestaurantCandidate {
   slug: string;
   contactPhone: string;
   status: 'open' | 'closed' | 'pending';
+  requiresManualReview?: boolean;
+  quarantineReason?: string;
   ingestionBatchId: string;
   rawPreserved?: PreservedRawRestaurantFields;
 }
