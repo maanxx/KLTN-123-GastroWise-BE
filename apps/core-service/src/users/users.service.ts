@@ -1,11 +1,13 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateProfileDto } from '../auth/dto/update-profile.dto';
 import { InjectModel } from '@nestjs/mongoose';
 import { User, UserDocument } from './schemas/user.schema';
 import {
@@ -25,6 +27,29 @@ import {
 } from '../restaurants/schemas/restaurant.schema';
 import mongoose, { Model } from 'mongoose';
 import { escapeRegexLiteral, normalizeEmail } from '@shared/utils/email.util';
+
+const ALLOWED_PROFILE_UPDATE_FIELDS = [
+  'firstName',
+  'lastName',
+  'phone',
+  'company',
+  'designation',
+  'picture',
+  'bio',
+  'preferences',
+] as const;
+
+const PRIVILEGED_PROFILE_FIELDS = [
+  'role',
+  'status',
+  'isTwoFactorEnabled',
+  'twoFactorSecret',
+  'hashedRefreshToken',
+  'resetOtp',
+  'resetOtpExpiresAt',
+  'password',
+  'email',
+] as const;
 
 @Injectable()
 export class UsersService {
@@ -199,7 +224,9 @@ export class UsersService {
     }
 
     if (!user) {
-      throw new NotFoundException(`User with email ${normalizedEmail} not found`);
+      throw new NotFoundException(
+        `User with email ${normalizedEmail} not found`,
+      );
     }
     return user;
   }
@@ -223,17 +250,43 @@ export class UsersService {
 
   async updateProfile(
     userId: string,
-    updateUserDto: UpdateUserDto,
+    updateProfileDto: UpdateProfileDto,
   ): Promise<User> {
     if (!mongoose.Types.ObjectId.isValid(userId)) {
       throw new NotFoundException(`Invalid ID format`);
     }
 
+    const rawInput = updateProfileDto as Record<string, unknown>;
+    for (const forbiddenKey of PRIVILEGED_PROFILE_FIELDS) {
+      if (
+        Object.prototype.hasOwnProperty.call(rawInput, forbiddenKey) &&
+        rawInput[forbiddenKey] !== undefined
+      ) {
+        throw new ForbiddenException(
+          `Cannot modify privileged field "${forbiddenKey}" via profile update`,
+        );
+      }
+    }
+
+    const safeUpdate: Partial<UpdateProfileDto> = {};
+    for (const key of ALLOWED_PROFILE_UPDATE_FIELDS) {
+      if (
+        Object.prototype.hasOwnProperty.call(rawInput, key) &&
+        rawInput[key] !== undefined
+      ) {
+        (safeUpdate as Record<string, unknown>)[key] = rawInput[key];
+      }
+    }
+
     const updatedUser = await this.userModel
-      .findByIdAndUpdate(userId, updateUserDto, {
-        new: true,
-        runValidators: true,
-      }) // { new: true } để trả về data MỚI
+      .findByIdAndUpdate(
+        userId,
+        { $set: safeUpdate },
+        {
+          new: true,
+          runValidators: true,
+        },
+      )
       .exec();
 
     if (!updatedUser) {

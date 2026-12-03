@@ -28,7 +28,7 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import { Request } from 'express';
 import type { Response } from 'express'; // Import Response từ express
 import { AuthGuard } from '@nestjs/passport';
-import { UpdateUserDto } from '../users/dto/update-user.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
@@ -101,10 +101,10 @@ export class AuthController {
   @Patch('profile')
   updateProfile(
     @Req() req: RequestWithUser,
-    @Body() updateUserDto: UpdateUserDto,
+    @Body() updateProfileDto: UpdateProfileDto,
   ) {
     const userId = req.user.sub;
-    return this.authService.updateProfile(userId, updateUserDto);
+    return this.authService.updateProfile(userId, updateProfileDto);
   }
 
   @UseGuards(JwtAuthGuard)

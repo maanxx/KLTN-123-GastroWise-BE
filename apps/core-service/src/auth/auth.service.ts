@@ -10,12 +10,18 @@ import { UsersService } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'crypto';
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from 'crypto';
 import { normalizeEmail } from '@shared/utils/email.util';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { UserDocument } from '../users/schemas/user.schema';
-import { UpdateUserDto } from '../users/dto/update-user.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 
 const RESET_OTP_TTL_MS = 15 * 60 * 1000;
 
@@ -375,10 +381,10 @@ export class AuthService {
     return this._sanitizeUser(user);
   }
 
-  async updateProfile(userId: string, updateUserDto: UpdateUserDto) {
+  async updateProfile(userId: string, updateProfileDto: UpdateProfileDto) {
     const updated = await this.usersService.updateProfile(
       userId,
-      updateUserDto,
+      updateProfileDto,
     );
     return this._sanitizeUser(updated);
   }
