@@ -1,21 +1,19 @@
 """
-Crawler 3 giai đoạn cho ShopeeFood/Foody.vn:
+Controlled Scraper Snapshot Exporter for ShopeeFood/Foody.vn (M10.2.2):
 
-GIAI ĐOẠN 1 (Selenium - trình duyệt thật):
-    Duyệt qua các trang danh mục món ăn trên shopeefood.vn, cuộn để load
-    thêm quán, và thu thập "slug" (đường dẫn định danh) của từng quán ăn.
+- Separates scraping from database ingestion: NEVER connects to MongoDB and NEVER
+  executes delete_many({}) or direct database writes.
+- Preserves raw upstream Foody `initData` fields (including AvgPointList, PriceMin/Max,
+  Latitude/Longtitude, OpeningTime, Cuisines, LstCategory) for validation & normalization
+  by `scripts/ingestion/ingest.ts` or `scripts/ingestion/ingest-food-dataset.ts`.
+- Respects access controls: never attempts to bypass CAPTCHA or anti-bot gates.
 
-GIAI ĐOẠN 2 (requests - không cần trình duyệt):
-    Với mỗi slug thu được, lấy dữ liệu chi tiết quán (initData) từ Foody.vn
-    bao gồm giờ mở cửa, mức giá, tọa độ, v.v.
-
-GIAI ĐOẠN 3 (requests API - lấy Review thật):
-    Dùng RestaurantID lấy từ Giai đoạn 2 để chọc vào API ẩn của Foody
-    (ResLoadMore) nhằm cào các review thật của người dùng (tối đa 15 review/quán).
-
-Cài đặt: pip install selenium requests pymongo
+Usage:
+  python3 crawl_shopeefood.py --out .temp/foody_raw_snapshot.json
+  npx ts-node -r tsconfig-paths/register scripts/ingestion/ingest.ts --file=.temp/foody_raw_snapshot.json --dry-run
 """
 
+import argparse
 import json
 import re
 import time
@@ -27,8 +25,6 @@ import requests
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
-from pymongo import MongoClient
-from dotenv import load_dotenv
 
 URL_CONFIGS = [
     {"url": "https://shopeefood.vn/ho-chi-minh/food/danh-sach-dia-diem-phuc-vu-food-giao-tan-noi", "tags": "ĐỒ ĂN"},
@@ -169,28 +165,35 @@ def fetch_restaurant_detail_and_reviews(slug: str, tags: str, driver) -> tuple:
 
     cuisines = [c.get("Name") for c in data.get("Cuisines", []) if c.get("Name")]
     restaurant_id = data.get("RestaurantID")
-    
+
+    # Preserve raw Foody fields for controlled normalization & validation
     info = {
-        "restaurantId": str(restaurant_id) if restaurant_id else None,
-        "tenQuan": data.get("Name"),
-        "diaChi": data.get("Address"),
-        "quan": data.get("District"),
-        "khuVuc": data.get("Area"),
-        "thanhPho": data.get("City"),
-        "diemTrungBinh": data.get("AvgRating"),
-        "reviewsCount": data.get("TotalReview"),
-        "lat": data.get("Latitude"),
-        "lon": data.get("Longtitude"),
-        "giaMin": p_min,
-        "giaMax": p_max,
-        "priceRange": price_range,
-        "openingTime": opening_time_str,
-        "cuisines": cuisines,
+        "RestaurantID": restaurant_id,
+        "Name": data.get("Name"),
+        "Address": data.get("Address"),
+        "District": data.get("District"),
+        "Area": data.get("Area"),
+        "CityID": data.get("CityID"),
+        "City": data.get("City"),
+        "AvgRating": data.get("AvgRating"),
+        "AvgPointList": data.get("AvgPointList") or [],
+        "TotalReview": data.get("TotalReview"),
+        "Latitude": data.get("Latitude"),
+        "Longtitude": data.get("Longtitude"),
+        "PriceMin": p_min,
+        "PriceMax": p_max,
+        "OpeningTime": opening_time or [],
+        "Cuisines": data.get("Cuisines") or [],
+        "LstCategory": data.get("LstCategory") or [],
+        "MetaKeywords": data.get("MetaKeywords"),
         "tags": tags,
-        "slug": slug,
-        "urlGoc": data.get("MicrositeUrl") or url,
-        "avatarUrl": (data.get("PictureModel") or {}).get("ImageUrl"),
-        "contactPhone": data.get("Mobile") or data.get("Phone") or "",
+        "ResUrlRewrite": data.get("ResUrlRewrite") or slug,
+        "MicrositeUrl": data.get("MicrositeUrl") or url,
+        "PictureModel": data.get("PictureModel") or {},
+        "Mobile": data.get("Mobile") or data.get("Phone") or "",
+        "IsActive": data.get("IsActive"),
+        "IsDelete": data.get("IsDelete"),
+        "RestaurantStatus": data.get("RestaurantStatus"),
     }
 
     # GIAI ĐOẠN 3: LẤY REVIEWS THẬT
@@ -258,43 +261,30 @@ def fetch_restaurant_detail_and_reviews(slug: str, tags: str, driver) -> tuple:
     return info, reviews, menus
 
 
-# --- MAIN ---
-def run_crawler():
-    print("🔄 Đang kết nối tới MongoDB...")
-    load_dotenv() # Load variables from .env file
-    mongo_uri = os.getenv("MONGODB_URI", "mongodb://localhost:27017/")
-    try:
-        print(f"🔗 Đang dùng chuỗi kết nối: {mongo_uri}")
-        client = MongoClient(mongo_uri)
-        db = client["gastrowise"]
-        restaurants_collection = db["restaurants"]
-        reviews_collection = db["reviews"]
-        print("✅ Kết nối Database thành công!")
-    except Exception as e:
-        print(f"❌ Lỗi kết nối MongoDB: {e}")
-        return
+# --- MAIN (FILE SNAPSHOT EXPORT ONLY — NO DIRECT DB WRITES) ---
+def run_crawler(out_path: str = ".temp/foody_raw_snapshot.json", max_restaurants: int = 500):
+    print("🕷️ Starting controlled Foody/ShopeeFood snapshot capture (no direct DB writes)...")
 
     # Phase 1
     slug_to_tags = collect_slugs_via_selenium()
     print(f"\n🎯 [Giai đoạn 1] HOÀN TẤT. Tổng số quán tìm được: {len(slug_to_tags)}")
 
     if not slug_to_tags:
+        print("⚠️ No restaurant slugs collected (target may have access controls or CAPTCHA). Exiting without writes.")
         return
-        
-    # Giới hạn đúng 500 quán
+
     slugs_limited = {}
     for i, (k, v) in enumerate(slug_to_tags.items()):
-        if i >= 500: break
+        if i >= max_restaurants:
+            break
         slugs_limited[k] = v
     slug_to_tags = slugs_limited
-    
-    print(f"\n🕷️ [Giai đoạn 2, 3 & 4] Bắt đầu lấy dữ liệu, Review và Thực đơn cho {len(slug_to_tags)} quán...")
+
+    print(f"\n🕷️ [Giai đoạn 2, 3 & 4] Đang lấy dữ liệu cho {len(slug_to_tags)} quán...")
     scraped_restaurants = []
-    scraped_reviews = []
     scraped_menus = []
     total = len(slug_to_tags)
 
-    # Khởi tạo Selenium Driver cho Giai đoạn 4
     options = Options()
     options.add_argument("--headless=new")
     options.add_argument("--disable-gpu")
@@ -306,48 +296,39 @@ def run_crawler():
     driver = webdriver.Chrome(options=options)
     driver.set_page_load_timeout(15)
 
-    for i, (slug, tags) in enumerate(slug_to_tags.items(), start=1):
-        print(f"   [{i}/{total}] Đang tải: {slug}")
-        info, reviews, menus = fetch_restaurant_detail_and_reviews(slug, tags, driver)
-        if info and info.get("restaurantId"):
-            scraped_restaurants.append(info)
-            scraped_reviews.extend(reviews)
-            scraped_menus.extend(menus)
-        time.sleep(REQUEST_DELAY_SECONDS) 
-
-    print(f"\n🎉 HOÀN TẤT! Lấy được {len(scraped_restaurants)} quán ăn, {len(scraped_reviews)} đánh giá, và {len(scraped_menus)} món ăn.")
-
-    if scraped_restaurants:
-        print("💾 Đang ghi vào MongoDB...")
-        restaurants_collection.delete_many({})
-        res_insert = restaurants_collection.insert_many(scraped_restaurants)
-        
-        # Link reviews and menus using ObjectId
-        res_id_map = {}
-        for i, info in enumerate(scraped_restaurants):
-            res_id_map[info["restaurantId"]] = res_insert.inserted_ids[i]
-            
-        if scraped_reviews:
-            for rev in scraped_reviews:
-                rev["restaurantId"] = res_id_map.get(rev["restaurantId"])
-            reviews_collection.delete_many({})
-            reviews_collection.insert_many(scraped_reviews)
-            
-        if scraped_menus:
-            menu_items_collection = db["menu_items"]
-            for menu in scraped_menus:
-                menu["restaurantId"] = res_id_map.get(menu.pop("restaurantId_temp"))
-            menu_items_collection.delete_many({})
-            menu_items_collection.insert_many(scraped_menus)
-            
-        print("✅ XONG! Dữ liệu thật đã được lưu vào Database.")
-    else:
-        print("❌ Không có dữ liệu nào để lưu.")
-        
     try:
-        driver.quit()
-    except:
-        pass
+        for i, (slug, tags) in enumerate(slug_to_tags.items(), start=1):
+            print(f"   [{i}/{total}] Đang tải: {slug}")
+            info, _reviews, menus = fetch_restaurant_detail_and_reviews(slug, tags, driver)
+            if info and info.get("RestaurantID"):
+                info["dishes"] = [m for m in menus]
+                scraped_restaurants.append(info)
+                scraped_menus.extend(menus)
+            time.sleep(REQUEST_DELAY_SECONDS)
+    finally:
+        try:
+            driver.quit()
+        except Exception:
+            pass
+
+    print(f"\n🎉 HOÀN TẤT! Thu thập được {len(scraped_restaurants)} quán ăn và {len(scraped_menus)} món ăn.")
+
+    if not scraped_restaurants:
+        print("⚠️ Không có dữ liệu nào để xuất.")
+        return
+
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(scraped_restaurants, f, ensure_ascii=False, indent=2, default=str)
+
+    print(f"✅ Đã lưu snapshot JSON thô tại: {out_path}")
+    print("👉 Bước tiếp theo (chạy dry-run trước):")
+    print(f"   npx ts-node -r tsconfig-paths/register scripts/ingestion/ingest.ts --file={out_path} --dry-run")
+
 
 if __name__ == "__main__":
-    run_crawler()
+    parser = argparse.ArgumentParser(description="Controlled Foody/ShopeeFood snapshot exporter (no DB writes).")
+    parser.add_argument("--out", default=".temp/foody_raw_snapshot.json", help="Output JSON snapshot file path")
+    parser.add_argument("--limit", type=int, default=500, help="Maximum restaurants to capture")
+    args = parser.parse_args()
+    run_crawler(out_path=args.out, max_restaurants=args.limit)
