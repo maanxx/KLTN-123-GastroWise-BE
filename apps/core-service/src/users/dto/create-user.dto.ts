@@ -2,6 +2,7 @@
 
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsString,
   MinLength,
@@ -34,4 +35,8 @@ export class CreateUserDto {
   @IsOptional()
   @IsUrl()
   picture?: string;
+
+  @IsOptional()
+  @IsIn(['user', 'owner', 'admin', 'super_admin'])
+  role?: 'user' | 'owner' | 'admin' | 'super_admin';
 }

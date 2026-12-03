@@ -43,8 +43,8 @@ export class UpdateUserDto {
   preferences?: string[];
 
   @IsOptional()
-  @IsIn(['user', 'admin', 'owner'])
-  role?: 'user' | 'admin' | 'owner';
+  @IsIn(['user', 'owner', 'admin', 'super_admin'])
+  role?: 'user' | 'owner' | 'admin' | 'super_admin';
 
   @IsOptional()
   @IsIn(['active', 'banned'])

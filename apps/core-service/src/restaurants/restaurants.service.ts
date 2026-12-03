@@ -125,7 +125,7 @@ export class RestaurantsService {
     }
     const normalizedRole =
       typeof actor.role === 'string' ? actor.role.trim().toLowerCase() : '';
-    if (normalizedRole === 'admin') {
+    if (normalizedRole === 'admin' || normalizedRole === 'super_admin') {
       return;
     }
 
@@ -541,7 +541,8 @@ export class RestaurantsService {
         : {}),
     };
 
-    if (actor && actor.role?.trim().toLowerCase() !== 'admin') {
+    const createActorRole = actor?.role?.trim().toLowerCase();
+    if (actor && createActorRole !== 'admin' && createActorRole !== 'super_admin') {
       const actorId =
         typeof actor.userId === 'string' ? actor.userId.trim() : '';
       if (!actorId || !Types.ObjectId.isValid(actorId)) {
@@ -1689,7 +1690,8 @@ export class RestaurantsService {
     }
 
     const dto = { ...updateRestaurantDto };
-    if (actor && actor.role?.trim().toLowerCase() !== 'admin') {
+    const updateActorRole = actor?.role?.trim().toLowerCase();
+    if (actor && updateActorRole !== 'admin' && updateActorRole !== 'super_admin') {
       delete dto.isVerified;
       delete dto.isFeatured;
       delete dto.ownerId;

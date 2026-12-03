@@ -80,7 +80,11 @@ export class ReviewsController {
       throw new NotFoundException(`Review với ID "${id}" không tồn tại.`);
     }
 
-    const isAdmin = user?.role === 'admin' || user?.roles?.includes('admin');
+    const isAdmin =
+      user?.role === 'admin' ||
+      user?.role === 'super_admin' ||
+      user?.roles?.includes('admin') ||
+      user?.roles?.includes('super_admin');
     const isOwner =
       review.userId &&
       review.userId.toString() === (user?._id || user?.sub)?.toString();
@@ -112,7 +116,11 @@ export class ReviewsController {
       throw new NotFoundException(`Review với ID "${id}" không tồn tại.`);
     }
 
-    const isAdmin = user?.role === 'admin' || user?.roles?.includes('admin');
+    const isAdmin =
+      user?.role === 'admin' ||
+      user?.role === 'super_admin' ||
+      user?.roles?.includes('admin') ||
+      user?.roles?.includes('super_admin');
     const isOwner =
       review.userId &&
       review.userId.toString() === (user?._id || user?.sub)?.toString();

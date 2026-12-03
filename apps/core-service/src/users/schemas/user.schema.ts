@@ -76,7 +76,11 @@ export class User {
   @Prop({ required: false })
   bio?: string; // Tiểu sử
 
-  @Prop({ required: true, default: 'user', enum: ['user', 'admin', 'owner'] })
+  @Prop({
+    required: true,
+    default: 'user',
+    enum: ['user', 'owner', 'admin', 'super_admin'],
+  })
   role: string;
 
   @Prop({ type: [String], default: [] })

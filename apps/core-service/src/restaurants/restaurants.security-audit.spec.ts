@@ -250,6 +250,49 @@ describe('M11.1 Security Audit Regressions (JWT Verification, Owner AuthZ, Legac
         service.deleteMenuItem(menuId, { userId: adminId, role: 'admin' }),
       ).resolves.toBeDefined();
     });
+
+    it('preserves super_admin admin RBAC without inheriting business ownerId on create', async () => {
+      const { service } = buildMocks(undefined);
+      const created = (await service.create(
+        { tenQuan: 'System Curated Spot', isVerified: true, isFeatured: true },
+        { userId: adminId, role: 'super_admin' },
+      )) as unknown as {
+        ownerId?: unknown;
+        isVerified?: boolean;
+        isFeatured?: boolean;
+      };
+      expect(created.ownerId).toBeUndefined();
+      expect(created.isVerified).toBe(true);
+      expect(created.isFeatured).toBe(true);
+
+      await expect(
+        service.update(
+          restId,
+          { isVerified: true },
+          { userId: adminId, role: 'super_admin' },
+        ),
+      ).resolves.toBeDefined();
+      await expect(
+        service.createMenuItem(
+          restId,
+          { name: 'Super Admin Dish', price: 60000 },
+          { userId: adminId, role: 'super_admin' },
+        ),
+      ).resolves.toBeDefined();
+      await expect(
+        service.updateMenuItem(
+          menuId,
+          { price: 70000 },
+          { userId: adminId, role: 'super_admin' },
+        ),
+      ).resolves.toBeDefined();
+      await expect(
+        service.deleteMenuItem(menuId, {
+          userId: adminId,
+          role: 'super_admin',
+        }),
+      ).resolves.toBeDefined();
+    });
   });
 
   describe('P1-3: Legacy menu endpoints apply DISH_PUBLIC_PROJECTION to prevent internal metadata leaks', () => {

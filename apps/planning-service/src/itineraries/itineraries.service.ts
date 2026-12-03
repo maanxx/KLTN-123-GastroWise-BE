@@ -526,7 +526,7 @@ export class ItinerariesService {
   ): void {
     const normalizedRole =
       typeof actorRole === 'string' ? actorRole.trim().toLowerCase() : '';
-    if (normalizedRole === 'admin') {
+    if (normalizedRole === 'admin' || normalizedRole === 'super_admin') {
       return;
     }
 
