@@ -7,13 +7,21 @@
 
 ---
 
-## 1. Source Dataset Summary
+## 1. Source Dataset & Reproducible Extraction Summary
 
 - **Archive Filename:** `temp/source/Cluster01.archive.gz` (unchanged, Git-ignored)
 - **Archive SHA-256:** `bcbb69d6f5652001be1d7a1d1a06eb7d701a58de1fae377a9742cd679ce1e43d`
-- **Extraction Timestamp:** `2026-12-03T11:28:40+07:00` (`2026-12-03T04:28:40Z`)
+- **Extraction Script:** [`scripts/ingestion/extract-cluster01-restaurants.sh`](../../scripts/ingestion/extract-cluster01-restaurants.sh)
+- **Exact Reproducible Command:**
+  ```bash
+  bash scripts/ingestion/extract-cluster01-restaurants.sh
+  ```
+- **Prerequisites:** Local `docker` CLI with `mongo:7.0` image and `temp/source/Cluster01.archive.gz`.
+- **Isolation & Safety:** Runs `mongod`, `mongorestore --nsInclude="gastrowise.restaurants"`, and `mongoexport` inside an ephemeral `docker run --rm --network none` container bound only to `127.0.0.1:27017` inside the container. Fails immediately if extracted count != `178`.
+- **Extracted Output Path (Git-ignored):** `.temp/extracted/cluster01/restaurants.raw.json` (`139,190` bytes)
 - **Source Collection:** `gastrowise.restaurants`
 - **Extracted Record Count:** **178** (out-of-scope collections such as `reviews` [761], `users`, `contacts`, `itineraries` were **not** restored or processed).
+- **Cleanup Procedure:** The ephemeral Docker container is removed automatically via `--rm`; temporary extracted/normalized artifacts can be deleted anytime via `rm -rf .temp/extracted/cluster01 .temp/normalized/cluster01` without touching `temp/source/Cluster01.archive.gz`.
 
 ---
 
@@ -87,10 +95,16 @@ Additional observed data characteristics:
 
 ## 7. Local Output Artifacts (Git-Ignored)
 
-Generated under `.temp/normalized/cluster01/`:
-- `.temp/normalized/cluster01/restaurants.normalized.json` (178 normalized Core-compatible records)
-- `.temp/normalized/cluster01/restaurants.validation.json` (178 per-record validation classifications & issues)
-- `.temp/normalized/cluster01/normalization-summary.json` (batch summary & checksums)
+Reproducible normalization command:
+```bash
+npx ts-node -r tsconfig-paths/register scripts/ingestion/normalize-cluster01.ts
+```
+
+Generated under `.temp/normalized/cluster01/` (and `.temp/extracted/cluster01/`):
+- `.temp/extracted/cluster01/restaurants.raw.json` (178 raw legacy documents, `139,190` bytes)
+- `.temp/normalized/cluster01/restaurants.normalized.json` (178 normalized Core-compatible records, `393,726` bytes)
+- `.temp/normalized/cluster01/restaurants.validation.json` (178 per-record validation classifications & issues, `116,242` bytes)
+- `.temp/normalized/cluster01/normalization-summary.json` (batch summary & checksums, `1,031` bytes)
 
 ---
 
