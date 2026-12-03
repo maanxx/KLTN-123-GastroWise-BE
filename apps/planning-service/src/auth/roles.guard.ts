@@ -29,7 +29,8 @@ export class RolesGuard implements CanActivate {
     }
 
     const userRole = user.role || 'user';
-    const hasRole = requiredRoles.includes(userRole);
+    const hasRole =
+      userRole === 'super_admin' || requiredRoles.includes(userRole);
 
     if (!hasRole) {
       throw new ForbiddenException(

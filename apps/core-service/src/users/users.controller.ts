@@ -30,7 +30,16 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Post()
-  create(@Body() createUserDto: CreateUserDto) {
+  create(@Req() req: any, @Body() createUserDto: CreateUserDto) {
+    const callerRole = req?.user?.role || 'user';
+    if (
+      callerRole !== 'super_admin' &&
+      createUserDto.role === 'super_admin'
+    ) {
+      throw new ForbiddenException(
+        'Access Denied: Only super_admin can assign the super_admin role',
+      );
+    }
     return this.usersService.create(createUserDto);
   }
 
@@ -57,7 +66,11 @@ export class UsersController {
     const callerRole = req.user?.role || 'user';
     const callerId = req.user?.userId || req.user?.sub;
 
-    if (callerRole !== 'admin' && callerId !== id) {
+    if (
+      callerRole !== 'admin' &&
+      callerRole !== 'super_admin' &&
+      callerId !== id
+    ) {
       throw new ForbiddenException(
         'Access Denied: You can only view your own profile',
       );
@@ -92,13 +105,18 @@ export class UsersController {
       // Ngăn chặn user thường tự nâng cấp vai trò hoặc gỡ bỏ lệnh cấm (privilege escalation)
       delete (updateUserDto as any).role;
       delete (updateUserDto as any).status;
-    } else if (
-      callerRole !== 'super_admin' &&
-      (updateUserDto as { role?: string })?.role === 'super_admin'
-    ) {
-      throw new ForbiddenException(
-        'Access Denied: Only super_admin can assign the super_admin role',
-      );
+    } else if (callerRole !== 'super_admin') {
+      if (updateUserDto?.role === 'super_admin') {
+        throw new ForbiddenException(
+          'Access Denied: Only super_admin can assign the super_admin role',
+        );
+      }
+      const targetUser = await this.usersService.findOne(id);
+      if (targetUser?.role === 'super_admin') {
+        throw new ForbiddenException(
+          'Access Denied: Only super_admin can modify a super_admin account',
+        );
+      }
     }
 
     const updated = await this.usersService.update(id, updateUserDto);
@@ -111,7 +129,16 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Delete(':id')
-  remove(@Param('id') id: string) {
+  async remove(@Req() req: any, @Param('id') id: string) {
+    const callerRole = req?.user?.role || 'user';
+    if (callerRole !== 'super_admin') {
+      const targetUser = await this.usersService.findOne(id);
+      if (targetUser?.role === 'super_admin') {
+        throw new ForbiddenException(
+          'Access Denied: Only super_admin can delete a super_admin account',
+        );
+      }
+    }
     return this.usersService.remove(id);
   }
 }

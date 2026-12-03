@@ -51,6 +51,7 @@ export class AuthService {
       newUser = await this.usersService.create({
         ...registerDto,
         email: normalizedEmail,
+        role: 'user',
       });
     } catch (err: any) {
       if (err?.status === 409 || err?.code === 11000) {

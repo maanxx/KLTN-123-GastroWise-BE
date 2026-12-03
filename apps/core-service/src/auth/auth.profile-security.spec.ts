@@ -16,10 +16,12 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
   const userId = new mongoose.Types.ObjectId().toHexString();
   const otherUserId = new mongoose.Types.ObjectId().toHexString();
   const mockFindByIdAndUpdate = jest.fn();
+  const mockFindById = jest.fn();
 
   const buildUsersService = () => {
     const mockUserModel = {
       findByIdAndUpdate: mockFindByIdAndUpdate,
+      findById: mockFindById,
     };
     return new UsersService(
       mockUserModel as never,
@@ -49,6 +51,14 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
 
   beforeEach(() => {
     mockFindByIdAndUpdate.mockReset();
+    mockFindById.mockReset();
+    mockFindById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: otherUserId,
+        role: 'user',
+        status: 'active',
+      }),
+    });
   });
 
   it('1. rejects empty profile payload and stripped-to-empty unknown payloads with BadRequestException', async () => {
