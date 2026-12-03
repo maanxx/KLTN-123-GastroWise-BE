@@ -1,6 +1,6 @@
 # GastroWise — Phase 2.1: Backend Authentication Security Hardening
 
-**Repository:** `maanxx/KLTN-123-GastroWise-BE`  
+**Repository:** `maanxx/KLTN-123-GastroWise-BE`
 **Base Baseline:** `main` (`6b1a4fb`, post-PR #46 & PR #47)
 
 ---
