@@ -80,8 +80,10 @@ export class UsersController {
   ): Promise<SafeUserResponseDto> {
     const callerRole = req.user?.role || 'user';
     const callerId = req.user?.userId || req.user?.sub;
+    const isPrivilegedAdmin =
+      callerRole === 'admin' || callerRole === 'super_admin';
 
-    if (callerRole !== 'admin') {
+    if (!isPrivilegedAdmin) {
       if (callerId !== id) {
         throw new ForbiddenException(
           'Access Denied: You can only update your own account',
@@ -90,6 +92,13 @@ export class UsersController {
       // Ngăn chặn user thường tự nâng cấp vai trò hoặc gỡ bỏ lệnh cấm (privilege escalation)
       delete (updateUserDto as any).role;
       delete (updateUserDto as any).status;
+    } else if (
+      callerRole !== 'super_admin' &&
+      (updateUserDto as { role?: string })?.role === 'super_admin'
+    ) {
+      throw new ForbiddenException(
+        'Access Denied: Only super_admin can assign the super_admin role',
+      );
     }
 
     const updated = await this.usersService.update(id, updateUserDto);

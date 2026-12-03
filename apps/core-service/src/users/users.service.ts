@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -257,6 +258,18 @@ export class UsersService {
     }
 
     const rawInput = updateProfileDto as Record<string, unknown>;
+    if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+      throw new BadRequestException('Invalid profile update payload');
+    }
+
+    for (const key of Object.keys(rawInput)) {
+      if (key.startsWith('$') || key.includes('.')) {
+        throw new BadRequestException(
+          `Invalid profile update field "${key}"`,
+        );
+      }
+    }
+
     for (const forbiddenKey of PRIVILEGED_PROFILE_FIELDS) {
       if (
         Object.prototype.hasOwnProperty.call(rawInput, forbiddenKey) &&
@@ -276,6 +289,12 @@ export class UsersService {
       ) {
         (safeUpdate as Record<string, unknown>)[key] = rawInput[key];
       }
+    }
+
+    if (Object.keys(safeUpdate).length === 0) {
+      throw new BadRequestException(
+        'At least one valid profile field must be provided',
+      );
     }
 
     const updatedUser = await this.userModel
