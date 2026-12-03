@@ -153,6 +153,7 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
         return Promise.resolve(user);
       },
     ),
+    recordFailedResetOtpAttempt: jest.fn().mockResolvedValue(null),
   };
 
   const mockConfigService = {

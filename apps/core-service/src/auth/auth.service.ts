@@ -415,10 +415,11 @@ export class AuthService {
     const hashedOtp = hashResetOtp(otp, this._getAuthEncryptionKey());
     const resetOtpExpiresAt = new Date(Date.now() + RESET_OTP_TTL_MS);
 
-    // Lưu HMAC-SHA256 digest của OTP và thời hạn vào DB (thay thế hoàn toàn OTP cũ nếu gửi lại)
+    // Lưu HMAC-SHA256 digest của OTP, thời hạn và reset bộ đếm thử sai về 0
     await this.usersService.update(user._id.toString(), {
       resetOtp: hashedOtp,
       resetOtpExpiresAt,
+      resetOtpAttempts: 0,
     } as any);
 
     // Gửi Email thực tế qua Nodemailer nếu có cấu hình SMTP
@@ -528,11 +529,17 @@ export class AuthService {
     const storedUser = user as unknown as {
       resetOtp?: string | null;
       resetOtpExpiresAt?: Date | string | null;
+      resetOtpAttempts?: number;
     };
     const invalidOtpMessage =
       'Mã xác minh OTP không chính xác hoặc đã hết hạn!';
 
-    if (!otp || !storedUser.resetOtp || !storedUser.resetOtpExpiresAt) {
+    if (
+      !otp ||
+      !storedUser.resetOtp ||
+      !storedUser.resetOtpExpiresAt ||
+      (storedUser.resetOtpAttempts ?? 0) >= 5
+    ) {
       throw new BadRequestException(invalidOtpMessage);
     }
 
@@ -544,6 +551,10 @@ export class AuthService {
     if (
       !verifyResetOtp(storedUser.resetOtp, otp, this._getAuthEncryptionKey())
     ) {
+      await this.usersService.recordFailedResetOtpAttempt(
+        user._id.toString(),
+        5,
+      );
       throw new BadRequestException(invalidOtpMessage);
     }
 

@@ -35,7 +35,13 @@ import { AuthGuard } from '@nestjs/passport';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import {
+  ensureAvatarUploadDir,
+  generateSafeAvatarFilename,
+  isAllowedAvatarFile,
+  MAX_AVATAR_FILE_SIZE_BYTES,
+  verifyUploadedAvatarSignature,
+} from './avatar-upload.util';
 
 interface RequestWithUser extends Request {
   user: {
@@ -119,20 +125,29 @@ export class AuthController {
   @Post('avatar')
   @UseInterceptors(
     FileInterceptor('file', {
+      limits: {
+        fileSize: MAX_AVATAR_FILE_SIZE_BYTES,
+        files: 1,
+      },
       storage: diskStorage({
-        destination: (req, file, callback) => {
-          const uploadPath = join(__dirname, '..', '..', 'uploads', 'avatars');
-          callback(null, uploadPath);
+        destination: (_req, _file, callback) => {
+          callback(null, ensureAvatarUploadDir());
         },
-        filename: (req, file, callback) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          const ext = extname(file.originalname);
-          callback(null, `${uniqueSuffix}${ext}`);
+        filename: (_req, file, callback) => {
+          try {
+            callback(null, generateSafeAvatarFilename(file.mimetype));
+          } catch (err) {
+            callback(
+              err instanceof Error
+                ? err
+                : new BadRequestException('Invalid image file'),
+              '',
+            );
+          }
         },
       }),
-      fileFilter: (req, file, callback) => {
-        if (!file.mimetype.match(/\/(jpg|jpeg|png|gif|webp)$/)) {
+      fileFilter: (_req, file, callback) => {
+        if (!isAllowedAvatarFile(file.originalname, file.mimetype)) {
           return callback(
             new BadRequestException('Only image files are allowed!'),
             false,
@@ -146,6 +161,7 @@ export class AuthController {
     if (!file) {
       throw new BadRequestException('File is required');
     }
+    verifyUploadedAvatarSignature(file);
     const publicBaseUrl = (
       process.env.PUBLIC_GATEWAY_URL || 'http://localhost:8080'
     ).replace(/\/+$/, '');

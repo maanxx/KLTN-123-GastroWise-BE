@@ -164,6 +164,7 @@ describe('Phase 2.1 Backend Authentication Security Hardening (H-1 to H-4)', () 
         return Promise.resolve(u);
       },
     ),
+    recordFailedResetOtpAttempt: jest.fn().mockResolvedValue(null),
   };
 
   const mockConfigService = {
@@ -575,12 +576,17 @@ describe('Phase 2.1 Backend Authentication Security Hardening (H-1 to H-4)', () 
           status: 'active',
           resetOtp: 'hmac-sha256:abc',
           resetOtpExpiresAt: { $gt: now },
+          $or: [
+            { resetOtpAttempts: { $lt: 5 } },
+            { resetOtpAttempts: { $exists: false } },
+          ],
         },
         {
           $set: {
             password: 'hashed_pw',
             resetOtp: null,
             resetOtpExpiresAt: null,
+            resetOtpAttempts: 0,
             hashedRefreshToken: null,
           },
         },
@@ -790,12 +796,17 @@ describe('Phase 2.1 Backend Authentication Security Hardening (H-1 to H-4)', () 
           status: 'active',
           resetOtp: 'hmac-sha256:abc',
           resetOtpExpiresAt: { $gt: now },
+          $or: [
+            { resetOtpAttempts: { $lt: 5 } },
+            { resetOtpAttempts: { $exists: false } },
+          ],
         },
         {
           $set: {
             password: 'hashed_pw',
             resetOtp: null,
             resetOtpExpiresAt: null,
+            resetOtpAttempts: 0,
             hashedRefreshToken: null,
           },
         },
