@@ -549,25 +549,14 @@ export class AuthService {
 
     const hashedPassword = await this._hashData(newPassword);
 
-    if (
-      typeof this.usersService.consumeResetOtpAndUpdatePassword === 'function'
-    ) {
-      const consumed = await this.usersService.consumeResetOtpAndUpdatePassword(
-        user._id.toString(),
-        storedUser.resetOtp,
-        hashedPassword,
-        new Date(Date.now()),
-      );
-      if (!consumed) {
-        throw new BadRequestException(invalidOtpMessage);
-      }
-    } else {
-      await this.usersService.update(user._id.toString(), {
-        password: hashedPassword,
-        resetOtp: null,
-        resetOtpExpiresAt: null,
-        hashedRefreshToken: null,
-      } as any);
+    const consumed = await this.usersService.consumeResetOtpAndUpdatePassword(
+      user._id.toString(),
+      storedUser.resetOtp,
+      hashedPassword,
+      new Date(Date.now()),
+    );
+    if (!consumed) {
+      throw new BadRequestException(invalidOtpMessage);
     }
 
     return {

@@ -129,6 +129,30 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
       Object.assign(user, patch);
       return Promise.resolve(user);
     }),
+    consumeResetOtpAndUpdatePassword: jest.fn(
+      (
+        id: string,
+        expectedStoredOtp: string,
+        hashedPassword: string,
+        now: Date = new Date(),
+      ) => {
+        const user = usersStore.get(id);
+        if (
+          !user ||
+          user.status !== 'active' ||
+          user.resetOtp !== expectedStoredOtp ||
+          !user.resetOtpExpiresAt ||
+          user.resetOtpExpiresAt.getTime() <= now.getTime()
+        ) {
+          return Promise.resolve(null);
+        }
+        user.password = hashedPassword;
+        user.resetOtp = null;
+        user.resetOtpExpiresAt = null;
+        user.hashedRefreshToken = null;
+        return Promise.resolve(user);
+      },
+    ),
   };
 
   const mockConfigService = {
