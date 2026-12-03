@@ -1921,4 +1921,30 @@ describe('M10.2.1 Ingestion Safety Hardening & Recovery', () => {
       ).rejects.toThrow(IngestionValidationError);
     });
   });
+
+  describe('Legacy scraper safety invariants', () => {
+    it('ensures crawl-data.js and crawl_shopeefood.py contain no direct DB writes, deletes, or synthetic data fabrication', () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require('fs');
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const path = require('path');
+      const repoRoot = path.resolve(__dirname, '../../../..');
+      const jsCrawler = fs.readFileSync(
+        path.join(repoRoot, 'crawl-data.js'),
+        'utf8',
+      );
+      const pyCrawler = fs.readFileSync(
+        path.join(repoRoot, 'crawl_shopeefood.py'),
+        'utf8',
+      );
+
+      expect(jsCrawler).not.toMatch(/\.deleteMany\s*\(/);
+      expect(jsCrawler).not.toMatch(/mongoose\.connect\s*\(/);
+      expect(jsCrawler).not.toMatch(/Math\.random\s*\(/);
+
+      expect(pyCrawler).not.toMatch(/\.delete_many\s*\(/);
+      expect(pyCrawler).not.toMatch(/MongoClient\s*\(/);
+      expect(pyCrawler).not.toMatch(/from\s+pymongo\s+import/);
+    });
+  });
 });
