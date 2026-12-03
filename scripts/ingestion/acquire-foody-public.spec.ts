@@ -4,7 +4,10 @@ import {
   sanitizeFoodyInitData,
 } from './acquire-foody-public';
 import { runOfflineDryRun } from './offline-dry-run';
-import { resolveUpstreamRestaurantStatus } from '../../libs/shared/src/ingestion';
+import {
+  resolveUpstreamRestaurantStatus,
+  validateAndNormalizeRestaurantRecord,
+} from '../../libs/shared/src/ingestion';
 
 describe('M10.2.3 Foody Public Acquisition & Offline Dry-Run', () => {
   it('extracts restaurant slugs while filtering navigation and district links', () => {
@@ -74,6 +77,7 @@ describe('M10.2.3 Foody Public Acquisition & Offline Dry-Run', () => {
         },
         MicrositeUrl: '/ho-chi-minh/hanuri-quan-an-han-quoc',
         ResUrlRewrite: 'hanuri-quan-an-han-quoc',
+        IsActive: true,
       },
     ]);
 
@@ -125,6 +129,50 @@ describe('M10.2.3 Foody Public Acquisition & Offline Dry-Run', () => {
     expect(unknown.status).toBe('closed');
     expect(unknown.requiresManualReview).toBe(true);
     expect(unknown.issue?.errorCode).toBe('UNKNOWN_UPSTREAM_STATUS');
+
+    const missingAll = resolveUpstreamRestaurantStatus({}, 0, '888');
+    expect(missingAll.status).toBe('closed');
+    expect(missingAll.requiresManualReview).toBe(true);
+    expect(missingAll.quarantineReason).toBe('MISSING_UPSTREAM_STATUS');
+    expect(missingAll.issue?.errorCode).toBe('MISSING_UPSTREAM_STATUS');
+  });
+
+  it('hard-rejects deleted upstream records (IsDelete: true) in validateAndNormalizeRestaurantRecord', () => {
+    const outcome = validateAndNormalizeRestaurantRecord(
+      {
+        recordIndex: 0,
+        payload: {
+          RestaurantID: 9999,
+          Name: 'Deleted Restaurant',
+          Address: '123 Test',
+          IsActive: true,
+          IsDelete: true,
+        },
+      },
+      { batchId: 'batch_del_test', source: 'foody_shopeefood' },
+    );
+
+    expect(outcome.candidate).toBeNull();
+    expect(outcome.errors.some((e) => e.errorCode === 'DELETED_UPSTREAM_RECORD')).toBe(true);
+  });
+
+  it('quarantines records with missing all status fields in offline dry-run plannedInserts', () => {
+    const raw = JSON.stringify([
+      {
+        RestaurantID: 5001,
+        Name: 'Quán Thiếu Status',
+        Address: '50 Pasteur, Q1',
+        Latitude: 10.77,
+        Longtitude: 106.7,
+        AvgRating: 8.2,
+      },
+    ]);
+    const res = runOfflineDryRun(raw, 'missing_status_test', 'batch_missing_status');
+    expect(res.validRestaurants).toBe(1);
+    expect(res.activeImportableCount).toBe(0);
+    expect(res.quarantinedCount).toBe(1);
+    expect(res.plannedInserts).toBe(0);
+    expect(res.plannedSkips).toBe(1);
   });
 
   it('excludes quarantined/inactive records from plannedInserts, counts raw missing fields, and computes cross-source duplicates accurately', () => {

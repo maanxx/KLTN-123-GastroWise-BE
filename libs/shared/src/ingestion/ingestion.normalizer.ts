@@ -138,7 +138,20 @@ export function resolveUpstreamRestaurantStatus(
     return { status: 'open', requiresManualReview: false };
   }
 
-  return { status: 'open', requiresManualReview: false };
+  return {
+    status: 'closed',
+    requiresManualReview: true,
+    quarantineReason: 'MISSING_UPSTREAM_STATUS',
+    issue: {
+      recordIndex,
+      field: 'IsActive/RestaurantStatus/status',
+      errorCode: 'MISSING_UPSTREAM_STATUS',
+      reason:
+        'Upstream status fields (IsActive, RestaurantStatus, status) are missing; quarantined as closed for manual review.',
+      severity: 'warning',
+      sourceId: externalSourceId,
+    },
+  };
 }
 
 export function isSupportedIngestionSource(source: string): boolean {

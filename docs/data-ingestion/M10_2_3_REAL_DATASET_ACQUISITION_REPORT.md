@@ -21,8 +21,9 @@
 
 - **Core Schema (`apps/core-service/src/restaurants/schemas/restaurant.schema.ts`):** `status` enum is `['open', 'closed', 'pending']`.
 - **Core Public Discovery (`apps/core-service/src/restaurants/restaurants.service.ts`):** Public queries filter `{ status: { $ne: 'closed' } }` or `{ status: 'open' }`. Because `{ status: { $ne: 'closed' } }` would expose `'pending'` records publicly, `'closed'` is the only status guaranteed to remain hidden from public discovery.
-- **Ingestion Normalizer (`libs/shared/src/ingestion/ingestion.normalizer.ts` — `resolveUpstreamRestaurantStatus()`):**
-  - `IsDelete === true` → hard rejected (`DELETED_UPSTREAM_RECORD`).
+- **Ingestion Normalizer (`libs/shared/src/ingestion/ingestion.normalizer.ts` — `resolveUpstreamRestaurantStatus()` & `validateAndNormalizeRestaurantRecord()`):**
+  - `IsDelete === true` → hard rejected (`DELETED_UPSTREAM_RECORD`, `candidate: null`) by `validateAndNormalizeRestaurantRecord()`.
+  - `IsActive`, `RestaurantStatus`, and `status` all missing → mapped fail-closed to `'closed'` with `requiresManualReview: true`, `quarantineReason: 'MISSING_UPSTREAM_STATUS'` (never defaults to `'open'`).
   - `IsActive === false` → mapped to `'closed'` with `requiresManualReview: true`, `quarantineReason: 'UPSTREAM_INACTIVE_OR_UNVERIFIED_STATUS'` (never mapped to `'open'`).
   - Unverified `RestaurantStatus` (such as `2` without `IsActive: true`) → mapped to `'closed'` with `requiresManualReview: true`, `quarantineReason: 'UNVERIFIED_RESTAURANT_STATUS'`.
   - Unknown status strings → mapped fail-closed to `'closed'` with `requiresManualReview: true`, `quarantineReason: 'UNKNOWN_UPSTREAM_STATUS'`.
