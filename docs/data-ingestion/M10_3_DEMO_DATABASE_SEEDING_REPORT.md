@@ -29,11 +29,12 @@
   - Core generator & idempotent engine: `libs/shared/src/seeding/demo-seeder.ts`
   - CLI runner: `scripts/seeding/seed-demo.ts` (`npm run seed:demo`)
   - Unit & guard tests: `libs/shared/src/seeding/demo-seeder.spec.ts`, `scripts/seeding/seed-demo.spec.ts`
-- **Idempotency & Non-Destructive Guarantees:**
+- **Idempotency, Transparency & Non-Destructive Guarantees:**
   - Uses `deterministicObjectId(namespace, key)` (SHA-256 first 12 bytes) and `$setOnInsert` upserts.
   - **Zero** `dropDatabase`, `drop`, `deleteMany`, or `truncate`.
-  - Never overwrites or modifies existing real data (all 178 Cluster01 restaurants remain `status: 'closed'`, `requiresManualReview: true`, `quarantineReason: 'MISSING_UPSTREAM_STATUS'`).
-  - Clearly distinguishes synthetic records with `isDemo: true`, `externalSource: 'gastrowise_demo'`, and `ingestionBatchId: 'm10-3-demo-seed-20261203'`.
+  - **Strict Atlas Staging Allowlist:** `--env=atlas` permits **only** exact `coreDbName === 'gastro_core_staging'` and `planningDbName === 'gastro_planning_staging'`, rejecting `gastro_core`, `gastro_planning`, `gastrowise`, arbitrary DB names, swapped Core/Planning combinations, unapproved hosts, or missing `--confirm-atlas`.
+  - **Demo Data Transparency:** Synthetic demo restaurants carry `isDemo: true`, `isVerified: false`, `externalSource: 'gastrowise_demo'`, and clearly synthetic `(Demo)` names; demo reviews carry `isDemo: true`, `#demo` hashtag, and `(Demo)` `userName`.
+  - **Genuine Preservation Check:** `verifyDemoSeedIntegrity()` checks generated-dataset relationships only; `executeDemoSeeding()` reports `databasePreservation.status: 'not_verified'` in `dry-run` mode and performs a before/after count check of non-demo records (`isDemo: { $ne: true }`) in `apply` mode (`verified_unchanged`: `nonDemoRestaurantsBefore=181 === nonDemoRestaurantsAfter=181`, `nonDemoItinerariesBefore=3 === nonDemoItinerariesAfter=3`).
 
 ---
 
@@ -109,7 +110,9 @@ npm run seed:demo -- --env=atlas --apply --confirm-atlas
 
 ## 6. Test, Lint & Build Evidence
 
-- **Jest** (`npx jest libs/ apps/ scripts/seeding/ --silent`): **45/45 suites passed, 347/347 tests passed**
+- **Jest** (`npx jest libs/ apps/ scripts/seeding/ --silent`): **45/45 suites passed, 348/348 tests passed**
 - **ESLint:** **Passed** (0 errors, 0 warnings)
+- **Typecheck (`npx tsc --noEmit`):** **0 errors** in all M10.3 seeding files (`libs/shared/src/seeding/*`, `scripts/seeding/*`); 7 pre-existing type errors exist in unrelated spec files outside M10.3.
 - **Builds** (`npm run build:shared && npm run build:core && npm run build:planning`): **Passed**
 - **Whitespace check** (`git diff main --check`): **Passed**
+- **Atlas Confirmation:** **MongoDB Atlas was NOT modified during M10.3.**

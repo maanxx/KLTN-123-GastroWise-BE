@@ -25,8 +25,19 @@ describe('M10.3 Complete Demo Database Seeder', () => {
       ds.restaurants.every(
         (r) =>
           r.isDemo === true &&
+          r.isVerified === false &&
           r.externalSource === DEMO_EXTERNAL_SOURCE &&
           r.status === 'open',
+      ),
+    ).toBe(true);
+    expect(
+      ds.reviews.every(
+        (rev) =>
+          rev.isDemo === true &&
+          Array.isArray(rev.hashtags) &&
+          rev.hashtags.includes('#demo') &&
+          typeof rev.userName === 'string' &&
+          rev.userName.endsWith('(Demo)'),
       ),
     ).toBe(true);
     expect(ds.users.every((u) => u.isDemo === true)).toBe(true);
@@ -44,7 +55,6 @@ describe('M10.3 Complete Demo Database Seeder', () => {
       allInteractionsValidUser: true,
       allItinerariesValidUserAndStops: true,
       uniqueUserRestaurantReviewPairs: true,
-      realCluster01Untouched: true,
     });
   });
 
@@ -80,6 +90,7 @@ describe('M10.3 Complete Demo Database Seeder', () => {
 
     expect(bulkWriteCalls).toBe(0);
     expect(report.mode).toBe('dry-run');
+    expect(report.databasePreservation.status).toBe('not_verified');
     expect(
       report.collections.reduce((acc, c) => acc + c.plannedInserts, 0),
     ).toBe(30 + 120 + 12 + 120 + 24 + 12 + 60 + 12);

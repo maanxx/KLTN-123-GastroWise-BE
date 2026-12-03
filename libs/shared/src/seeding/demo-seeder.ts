@@ -40,6 +40,15 @@ export interface CollectionSeedPlanResult {
   insertedCount: number;
 }
 
+export interface DatabasePreservationStatus {
+  status: 'not_verified' | 'verified_unchanged' | 'mismatch';
+  note: string;
+  nonDemoRestaurantsBefore?: number;
+  nonDemoRestaurantsAfter?: number;
+  nonDemoItinerariesBefore?: number;
+  nonDemoItinerariesAfter?: number;
+}
+
 export interface DemoSeedExecutionReport {
   mode: 'dry-run' | 'apply';
   batchId: string;
@@ -54,13 +63,13 @@ export interface DemoSeedExecutionReport {
     allInteractionsValidUser: boolean;
     allItinerariesValidUserAndStops: boolean;
     uniqueUserRestaurantReviewPairs: boolean;
-    realCluster01Untouched: boolean;
   };
+  databasePreservation: DatabasePreservationStatus;
 }
 
 const DEMO_RESTAURANT_TEMPLATES = [
   {
-    name: 'Phở Thìn Bờ Hồ - Nguyễn Đình Chiểu',
+    name: 'Quán Phở Bò Gia Truyền (Demo) - Nguyễn Đình Chiểu',
     district: 'Quận 3',
     street: '110 Nguyễn Đình Chiểu',
     lat: 10.7819,
@@ -71,7 +80,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:30 - 21:30',
   },
   {
-    name: 'Cơm Tấm Bụi Sài Gòn - Lê Văn Sỹ',
+    name: 'Bếp Cơm Tấm Sài Gòn (Demo) - Lê Văn Sỹ',
     district: 'Quận Phú Nhuận',
     street: '245 Lê Văn Sỹ',
     lat: 10.7931,
@@ -82,7 +91,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:00 - 22:00',
   },
   {
-    name: 'Bún Bò Huế Đông Ba - Hai Bà Trưng',
+    name: 'Bún Bò Cố Đô (Demo) - Hai Bà Trưng',
     district: 'Quận 1',
     street: '188 Hai Bà Trưng',
     lat: 10.7852,
@@ -93,7 +102,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:30 - 22:00',
   },
   {
-    name: 'Bánh Xèo 46A - Đinh Công Tráng',
+    name: 'Bánh Xèo Miền Tây (Demo) - Đinh Công Tráng',
     district: 'Quận 1',
     street: '46A Đinh Công Tráng',
     lat: 10.7897,
@@ -104,7 +113,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 21:00',
   },
   {
-    name: 'Hủ Tiếu Nam Vang Nhân Quán - Cách Mạng Tháng 8',
+    name: 'Hủ Tiếu Nam Vang Phố Thị (Demo) - Cách Mạng Tháng 8',
     district: 'Quận 10',
     street: '420 Cách Mạng Tháng 8',
     lat: 10.7814,
@@ -115,7 +124,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:00 - 23:00',
   },
   {
-    name: 'Bún Chả Hoa Lư - Võ Văn Tần',
+    name: 'Bún Chả Phố Cổ (Demo) - Võ Văn Tần',
     district: 'Quận 3',
     street: '78 Võ Văn Tần',
     lat: 10.7768,
@@ -126,7 +135,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 21:30',
   },
   {
-    name: 'Lẩu Cá Kèo Bà Huyện - Bà Huyện Thanh Quan',
+    name: 'Lẩu Cá Kèo Miền Nam (Demo) - Bà Huyện Thanh Quan',
     district: 'Quận 3',
     street: '87 Bà Huyện Thanh Quan',
     lat: 10.7795,
@@ -137,7 +146,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:30 - 22:30',
   },
   {
-    name: 'Ốc Đào - Nguyễn Trãi',
+    name: 'Ốc Đêm Phố Biển (Demo) - Nguyễn Trãi',
     district: 'Quận 1',
     street: '212B Nguyễn Trãi',
     lat: 10.7662,
@@ -148,7 +157,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '15:00 - 23:30',
   },
   {
-    name: 'Bánh Mì Huỳnh Hoa - Lê Thị Riêng',
+    name: 'Bánh Mì Sài Gòn Xưa (Demo) - Lê Thị Riêng',
     district: 'Quận 1',
     street: '26 Lê Thị Riêng',
     lat: 10.7716,
@@ -159,7 +168,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:00 - 22:00',
   },
   {
-    name: 'Gỏi Cuốn Tôm Thịt Cô Ba - Nguyễn Đình Chiểu',
+    name: 'Gỏi Cuốn Vườn Xanh (Demo) - Nguyễn Đình Chiểu',
     district: 'Quận 3',
     street: '312 Nguyễn Đình Chiểu',
     lat: 10.7743,
@@ -170,7 +179,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '09:30 - 20:30',
   },
   {
-    name: 'Chay Sen Vàng - Điện Biên Phủ',
+    name: 'Bếp Chay Sen Vàng (Demo) - Điện Biên Phủ',
     district: 'Quận Bình Thạnh',
     street: '155 Điện Biên Phủ',
     lat: 10.7991,
@@ -181,7 +190,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '08:00 - 21:00',
   },
   {
-    name: 'Mì Quảng Mỹ Sơn - Phan Xích Long',
+    name: 'Mì Quảng Hội An (Demo) - Phan Xích Long',
     district: 'Quận Phú Nhuận',
     street: '164 Phan Xích Long',
     lat: 10.7998,
@@ -192,7 +201,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:00 - 21:30',
   },
   {
-    name: 'Bò Né 3 Ngon - Nguyễn Thượng Hiền',
+    name: 'Bò Né Chảo Nóng (Demo) - Nguyễn Thượng Hiền',
     district: 'Quận 3',
     street: '58 Nguyễn Thượng Hiền',
     lat: 10.7749,
@@ -203,7 +212,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:30 - 22:00',
   },
   {
-    name: 'Cơm Gà Xối Mỡ Su Su - Sư Vạn Hạnh',
+    name: 'Cơm Gà Xối Mỡ Phố Thị (Demo) - Sư Vạn Hạnh',
     district: 'Quận 10',
     street: '518 Sư Vạn Hạnh',
     lat: 10.7725,
@@ -214,7 +223,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 22:00',
   },
   {
-    name: 'Dimsum Bảo Minh - Trần Hưng Đạo',
+    name: 'Dimsum Phố Hoa (Demo) - Trần Hưng Đạo',
     district: 'Quận 5',
     street: '390 Trần Hưng Đạo B',
     lat: 10.7544,
@@ -225,7 +234,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:30 - 22:00',
   },
   {
-    name: 'Sushi Hokkaido Sachi - Đông Du',
+    name: 'Sushi Sakura Bếp Nhật (Demo) - Đông Du',
     district: 'Quận 1',
     street: '40 Đông Du',
     lat: 10.7764,
@@ -236,7 +245,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:30 - 22:30',
   },
   {
-    name: 'Gogi House - Nguyễn Thị Minh Khai',
+    name: 'Bếp Nướng Hàn Quốc (Demo) - Nguyễn Thị Minh Khai',
     district: 'Quận 1',
     street: '18 Nguyễn Thị Minh Khai',
     lat: 10.7859,
@@ -247,7 +256,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 22:00',
   },
   {
-    name: 'Som Tum Thai - Lê Thánh Tôn',
+    name: 'Bếp Thái Tomyum (Demo) - Lê Thánh Tôn',
     district: 'Quận 1',
     street: '29 Lê Thánh Tôn',
     lat: 10.7794,
@@ -258,7 +267,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:30 - 22:00',
   },
   {
-    name: 'Pizza 4P’s - Hai Bà Trưng',
+    name: 'Bistro Pizza Sài Gòn (Demo) - Hai Bà Trưng',
     district: 'Quận 1',
     street: '151B Hai Bà Trưng',
     lat: 10.7842,
@@ -269,7 +278,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 22:30',
   },
   {
-    name: 'Cà Phê Trứng 3T - Tôn Đức Thắng',
+    name: 'Cà Phê Trứng Phố Sông (Demo) - Tôn Đức Thắng',
     district: 'Quận 1',
     street: '35 Tôn Đức Thắng',
     lat: 10.7751,
@@ -280,7 +289,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:00 - 23:00',
   },
   {
-    name: 'Chè Khúc Bạch Thanh - Phan Đình Phùng',
+    name: 'Chè Khúc Bạch Vườn Nhỏ (Demo) - Phan Đình Phùng',
     district: 'Quận Phú Nhuận',
     street: '92 Phan Đình Phùng',
     lat: 10.7945,
@@ -291,7 +300,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '13:00 - 22:30',
   },
   {
-    name: 'Bánh Cuốn Tây Hồ - Đinh Tiên Hoàng',
+    name: 'Bánh Cuốn Nóng Phố Bắc (Demo) - Đinh Tiên Hoàng',
     district: 'Quận 1',
     street: '127 Đinh Tiên Hoàng',
     lat: 10.7905,
@@ -302,7 +311,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '06:30 - 21:00',
   },
   {
-    name: 'Cháo Sườn Chú Chen - Nguyễn Trãi',
+    name: 'Cháo Sườn Đêm Sài Gòn (Demo) - Nguyễn Trãi',
     district: 'Quận 1',
     street: '281 Nguyễn Trãi',
     lat: 10.7647,
@@ -313,7 +322,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:00 - 02:00',
   },
   {
-    name: 'Bún Riêu Gánh - Bến Thành',
+    name: 'Bún Riêu Chợ Bến Thành (Demo) - Phan Bội Châu',
     district: 'Quận 1',
     street: '4 Phan Bội Châu',
     lat: 10.7728,
@@ -324,7 +333,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '07:00 - 19:00',
   },
   {
-    name: 'Lẩu Bò Nhà Gỗ - Phan Văn Trị',
+    name: 'Lẩu Bò Thảo Nguyên (Demo) - Phan Văn Trị',
     district: 'Quận Bình Thạnh',
     street: '162 Phan Văn Trị',
     lat: 10.8112,
@@ -335,7 +344,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '11:00 - 23:00',
   },
   {
-    name: 'Cơm Niêu Sài Gòn - Tú Xương',
+    name: 'Cơm Niêu Gia Đình (Demo) - Tú Xương',
     district: 'Quận 3',
     street: '27 Tú Xương',
     lat: 10.7798,
@@ -346,7 +355,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 22:00',
   },
   {
-    name: 'Bánh Canh Cua Út Lệ - Tô Hiến Thành',
+    name: 'Bánh Canh Cua Phố Biển (Demo) - Tô Hiến Thành',
     district: 'Quận 10',
     street: '210 Tô Hiến Thành',
     lat: 10.7791,
@@ -357,7 +366,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '14:00 - 22:00',
   },
   {
-    name: 'Xôi Gà Bà Chiểu - Vũ Tùng',
+    name: 'Xôi Gà Đêm Bình Thạnh (Demo) - Vũ Tùng',
     district: 'Quận Bình Thạnh',
     street: '318 Vũ Tùng',
     lat: 10.8017,
@@ -368,7 +377,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '16:00 - 23:59',
   },
   {
-    name: 'Tàu Hũ Đá Xe Lam - Trần Quang Khải',
+    name: 'Tàu Hũ Đá Phố Nhỏ (Demo) - Trần Quang Khải',
     district: 'Quận 1',
     street: '74 Trần Quang Khải',
     lat: 10.7908,
@@ -379,7 +388,7 @@ const DEMO_RESTAURANT_TEMPLATES = [
     hours: '10:00 - 22:30',
   },
   {
-    name: 'Bún Đậu Mắm Tôm Cô Khàn - Cống Quỳnh',
+    name: 'Bún Đậu Mắm Tôm Phố Cổ (Demo) - Cống Quỳnh',
     district: 'Quận 1',
     street: '102/26 Cống Quỳnh',
     lat: 10.7681,
@@ -646,7 +655,7 @@ export function buildDemoSeedDataset(now: Date = new Date()): DemoSeedDataset {
       contactPhone: `02838${String(10000 + idx).padStart(5, '0')}`,
       status: 'open',
       requiresManualReview: false,
-      isVerified: true,
+      isVerified: false,
       isFeatured: idx < 8,
       ingestionBatchId: DEMO_SEED_BATCH_ID,
       createdAt: now,
@@ -735,9 +744,12 @@ export function buildDemoSeedDataset(now: Date = new Date()): DemoSeedDataset {
         noiDung: DEMO_REVIEW_COMMENTS[(rIdx + k) % DEMO_REVIEW_COMMENTS.length],
         aiSentimentLabel: 'LABEL_2',
         aiSentimentScore: 0.92,
-        hashtags: rest.tags.split(',').map((t) => `#${slugifyAscii(t)}`),
+        hashtags: [
+          '#demo',
+          ...rest.tags.split(',').map((t) => `#${slugifyAscii(t)}`),
+        ],
         userId: user._id,
-        userName: `${user.firstName} ${user.lastName}`,
+        userName: `${user.firstName} ${user.lastName} (Demo)`,
         restaurantId: rest._id,
         images: [],
         likes: (rIdx + k) % 7,
@@ -953,7 +965,6 @@ export function verifyDemoSeedIntegrity(
     allInteractionsValidUser,
     allItinerariesValidUserAndStops,
     uniqueUserRestaurantReviewPairs,
-    realCluster01Untouched: true,
   };
 }
 
@@ -1009,6 +1020,18 @@ export async function executeDemoSeeding(params: {
   const dataset = buildDemoSeedDataset();
   const integrityChecks = verifyDemoSeedIntegrity(dataset);
   const dryRun = params.mode !== 'apply';
+
+  const nonDemoFilter = { isDemo: { $ne: true } };
+  const nonDemoRestaurantsBefore = dryRun
+    ? undefined
+    : await params.coreDb
+        .collection<Record<string, unknown>>('restaurants')
+        .countDocuments(nonDemoFilter);
+  const nonDemoItinerariesBefore = dryRun
+    ? undefined
+    : await params.planningDb
+        .collection<Record<string, unknown>>('itineraries')
+        .countDocuments(nonDemoFilter);
 
   const collections: CollectionSeedPlanResult[] = [
     await seedSingleCollection(
@@ -1069,6 +1092,34 @@ export async function executeDemoSeeding(params: {
     ),
   ];
 
+  let databasePreservation: DatabasePreservationStatus;
+  if (dryRun) {
+    databasePreservation = {
+      status: 'not_verified',
+      note: 'Dry-run mode executed no writes; $setOnInsert strategy only inserts missing deterministic _id documents and never updates or deletes existing records.',
+    };
+  } else {
+    const nonDemoRestaurantsAfter = await params.coreDb
+      .collection<Record<string, unknown>>('restaurants')
+      .countDocuments(nonDemoFilter);
+    const nonDemoItinerariesAfter = await params.planningDb
+      .collection<Record<string, unknown>>('itineraries')
+      .countDocuments(nonDemoFilter);
+    const unchanged =
+      nonDemoRestaurantsBefore === nonDemoRestaurantsAfter &&
+      nonDemoItinerariesBefore === nonDemoItinerariesAfter;
+    databasePreservation = {
+      status: unchanged ? 'verified_unchanged' : 'mismatch',
+      note: unchanged
+        ? 'Verified non-demo restaurant and itinerary document counts remained identical before and after apply.'
+        : 'Non-demo document count changed during apply; investigate immediately.',
+      nonDemoRestaurantsBefore,
+      nonDemoRestaurantsAfter,
+      nonDemoItinerariesBefore,
+      nonDemoItinerariesAfter,
+    };
+  }
+
   return {
     mode: params.mode,
     batchId: dataset.batchId,
@@ -1076,5 +1127,6 @@ export async function executeDemoSeeding(params: {
     planningDbName: params.planningDbName,
     collections,
     integrityChecks,
+    databasePreservation,
   };
 }

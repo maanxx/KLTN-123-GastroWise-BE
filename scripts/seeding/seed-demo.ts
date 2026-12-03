@@ -35,15 +35,8 @@ const APPROVED_LOCAL_HOSTS = new Set([
   'gastrowise-mongo-test',
 ]);
 
-const FORBIDDEN_DB_NAMES = new Set([
-  'gastrowise',
-  'gastro_core',
-  'gastro_planning',
-  'admin',
-  'local',
-  'config',
-  'test',
-]);
+const APPROVED_ATLAS_CORE_DB = 'gastro_core_staging' as const;
+const APPROVED_ATLAS_PLANNING_DB = 'gastro_planning_staging' as const;
 
 function extractHost(uri: string): string {
   const afterScheme = uri.includes('://') ? uri.split('://', 2)[1] : uri;
@@ -206,19 +199,11 @@ export function resolveSeedTargetConfig(
   }
 
   if (
-    FORBIDDEN_DB_NAMES.has(coreDbName.toLowerCase()) ||
-    FORBIDDEN_DB_NAMES.has(planningDbName.toLowerCase()) ||
-    coreDbName === 'gastro_core_test' ||
-    planningDbName === 'gastro_planning_test'
+    coreDbName !== APPROVED_ATLAS_CORE_DB ||
+    planningDbName !== APPROVED_ATLAS_PLANNING_DB
   ) {
     throw new Error(
-      `Refusing forbidden Atlas database name (${coreDbName}, ${planningDbName}). Expected staging databases (e.g. gastro_core_staging, gastro_planning_staging).`,
-    );
-  }
-
-  if (coreDbName === planningDbName) {
-    throw new Error(
-      `Refusing shared database "${coreDbName}" for both Core and Planning.`,
+      `Refusing unapproved Atlas database target (core="${coreDbName}", planning="${planningDbName}"). Only exact staging databases "${APPROVED_ATLAS_CORE_DB}" and "${APPROVED_ATLAS_PLANNING_DB}" are permitted.`,
     );
   }
 
