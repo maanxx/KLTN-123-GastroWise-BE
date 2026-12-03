@@ -4,6 +4,7 @@ import {
   sanitizeFoodyInitData,
 } from './acquire-foody-public';
 import { runOfflineDryRun } from './offline-dry-run';
+import { resolveUpstreamRestaurantStatus } from '../../libs/shared/src/ingestion';
 
 describe('M10.2.3 Foody Public Acquisition & Offline Dry-Run', () => {
   it('extracts restaurant slugs while filtering navigation and district links', () => {
@@ -83,5 +84,105 @@ describe('M10.2.3 Foody Public Acquisition & Offline Dry-Run', () => {
     expect(result.rejectedCount).toBe(0);
     expect(result.plannedInserts).toBe(1);
     expect(result.ambiguousRatingScales).toBe(0);
+  });
+
+  it('maps upstream statuses fail-closed and never leaks inactive or unknown statuses to open', () => {
+    expect(resolveUpstreamRestaurantStatus({ IsActive: true, RestaurantStatus: 1 }, 0)).toMatchObject({
+      status: 'open',
+      requiresManualReview: false,
+    });
+
+    const foodyCaptured = resolveUpstreamRestaurantStatus(
+      { IsActive: false, IsDelete: false, RestaurantStatus: 2 },
+      0,
+      '42888',
+    );
+    expect(foodyCaptured.status).toBe('closed');
+    expect(foodyCaptured.requiresManualReview).toBe(true);
+    expect(foodyCaptured.quarantineReason).toBe('UPSTREAM_INACTIVE_OR_UNVERIFIED_STATUS');
+    expect(foodyCaptured.issue?.errorCode).toBe('UPSTREAM_INACTIVE_OR_UNVERIFIED_STATUS');
+
+    const unverifiedCode2 = resolveUpstreamRestaurantStatus({ RestaurantStatus: 2 }, 0, '999');
+    expect(unverifiedCode2.status).toBe('closed');
+    expect(unverifiedCode2.requiresManualReview).toBe(true);
+    expect(unverifiedCode2.issue?.errorCode).toBe('UNVERIFIED_RESTAURANT_STATUS');
+
+    expect(resolveUpstreamRestaurantStatus({ RestaurantStatus: 3 }, 0)).toMatchObject({
+      status: 'closed',
+      requiresManualReview: true,
+    });
+
+    expect(resolveUpstreamRestaurantStatus({ status: 'open' }, 0)).toMatchObject({
+      status: 'open',
+      requiresManualReview: false,
+    });
+    expect(resolveUpstreamRestaurantStatus({ status: 'pending' }, 0)).toMatchObject({
+      status: 'pending',
+      requiresManualReview: true,
+    });
+
+    const unknown = resolveUpstreamRestaurantStatus({ status: 'mystery_state' }, 0, '777');
+    expect(unknown.status).toBe('closed');
+    expect(unknown.requiresManualReview).toBe(true);
+    expect(unknown.issue?.errorCode).toBe('UNKNOWN_UPSTREAM_STATUS');
+  });
+
+  it('excludes quarantined/inactive records from plannedInserts, counts raw missing fields, and computes cross-source duplicates accurately', () => {
+    const raw = JSON.stringify([
+      {
+        RestaurantID: 1001,
+        Name: 'Phở A',
+        Address: '10 Lê Lợi',
+        Latitude: 10.77,
+        Longtitude: 106.7,
+        AvgRating: 8.5,
+        PriceMin: 50000,
+        PriceMax: 80000,
+        IsActive: true,
+        _provenance: { source: 'foody' },
+      },
+      {
+        RestaurantID: 1002,
+        Name: 'Quán B Quarantine',
+        Address: '20 Nguyễn Huệ',
+        Latitude: 10.77,
+        Longtitude: 106.7,
+        AvgRating: 8.0,
+        IsActive: false,
+        RestaurantStatus: 2,
+        _provenance: { source: 'foody' },
+      },
+      {
+        RestaurantID: 2001,
+        Name: 'Phở A',
+        Address: '10 Lê Lợi',
+        Latitude: 10.77,
+        Longtitude: 106.7,
+        AvgRating: 8.4,
+        IsActive: true,
+        _provenance: { source: 'shopeefood' },
+      },
+      {
+        RestaurantID: 3001,
+        Name: '',
+        Address: '',
+        _provenance: { source: 'foody' },
+      },
+    ]);
+
+    const res = runOfflineDryRun(raw, 'combined_test', 'batch_combined');
+    expect(res.rawRecordCount).toBe(4);
+    expect(res.validRestaurants).toBe(3);
+    expect(res.rejectedCount).toBe(1);
+    expect(res.activeImportableCount).toBe(2);
+    expect(res.quarantinedCount).toBe(1);
+    expect(res.plannedInserts).toBe(2);
+    expect(res.plannedSkips).toBe(1);
+    expect(res.missingNames).toBe(1);
+    expect(res.missingAddresses).toBe(1);
+    expect(res.missingCoordinates).toBe(1);
+    expect(res.crossSourcePossibleDuplicates).toBe(1);
+    expect(res.bySource.foody.rawRecords).toBe(3);
+    expect(res.bySource.shopeefood.rawRecords).toBe(1);
   });
 });
