@@ -139,6 +139,17 @@ describe('RBAC Role Consistency & Real Mongoose Persistence Validation (PR #46 F
     expect(makeCtx('super_admin', ['super_admin'])).toBe(true);
     expect(makeCtx('admin', ['admin'])).toBe(true);
     expect(makeCtx('owner', ['admin', 'owner'])).toBe(true);
+    expect(makeCtx('owner', ['owner'])).toBe(true);
+    expect(makeCtx('merchant', ['merchant'])).toBe(true);
+    expect(makeCtx('restaurant_owner', ['restaurant_owner'])).toBe(true);
+    // super_admin does NOT bypass business-only routes lacking 'admin'
+    expect(() => makeCtx('super_admin', ['owner'])).toThrow(ForbiddenException);
+    expect(() => makeCtx('super_admin', ['merchant'])).toThrow(
+      ForbiddenException,
+    );
+    expect(() => makeCtx('super_admin', ['restaurant_owner'])).toThrow(
+      ForbiddenException,
+    );
     expect(() => makeCtx('admin', ['super_admin'])).toThrow(ForbiddenException);
     expect(() => makeCtx('owner', ['admin'])).toThrow(ForbiddenException);
     expect(() => makeCtx('user', ['admin'])).toThrow(ForbiddenException);
