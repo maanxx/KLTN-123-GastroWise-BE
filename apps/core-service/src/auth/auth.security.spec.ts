@@ -14,9 +14,17 @@ import { UserSchema } from '../users/schemas/user.schema';
 import { v002UserSecurityFieldsMigration } from '../../../../scripts/migrations/core/v002_user_security_fields.migration';
 import { JsonMigrationLogger } from '@shared/migrations';
 
+const sentMailOtps: string[] = [];
+
 jest.mock('nodemailer', () => ({
   createTransport: jest.fn(() => ({
-    sendMail: jest.fn().mockResolvedValue({ messageId: 'mock-msg-id' }),
+    sendMail: jest.fn().mockImplementation((mail: { html?: string }) => {
+      const match = String(mail?.html || '').match(/<h1[^>]*>(\d{6})<\/h1>/);
+      if (match) {
+        sentMailOtps.push(match[1]);
+      }
+      return Promise.resolve({ messageId: 'mock-msg-id' });
+    }),
   })),
   createTestAccount: jest.fn().mockResolvedValue({
     user: 'ethereal-user',
@@ -48,6 +56,8 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
 
   const JWT_SECRET = 'test_jwt_secret_for_m92_32_characters_min';
   const JWT_REFRESH_SECRET = 'test_refresh_secret_for_m92_32_chars_min';
+  const AUTH_ENCRYPTION_KEY =
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
   const makeStoredUser = (
     data: Partial<StoredUser> & { email: string; password: string },
@@ -125,12 +135,14 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
     get: jest.fn((key: string) => {
       if (key === 'JWT_SECRET') return JWT_SECRET;
       if (key === 'JWT_REFRESH_SECRET') return JWT_REFRESH_SECRET;
+      if (key === 'AUTH_ENCRYPTION_KEY') return AUTH_ENCRYPTION_KEY;
       return undefined;
     }),
   };
 
   beforeEach(async () => {
     usersStore.clear();
+    sentMailOtps.length = 0;
     jest.clearAllMocks();
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -286,8 +298,10 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
 
       // 1. Issue OTP
       await authService.forgotPassword(user.email);
-      const otp1 = user.resetOtp!;
+      const otp1 = sentMailOtps[sentMailOtps.length - 1];
       expect(otp1).toMatch(/^\d{6}$/);
+      expect(user.resetOtp).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+      expect(user.resetOtp).not.toBe(otp1);
       expect(user.resetOtpExpiresAt).toEqual(
         new Date(baseTime + 15 * 60 * 1000),
       );
@@ -304,7 +318,7 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
       const tPlus5m = baseTime + 5 * 60 * 1000;
       (Date.now as jest.Mock).mockImplementation(() => tPlus5m);
       await authService.forgotPassword(user.email);
-      const otp2 = user.resetOtp!;
+      const otp2 = sentMailOtps[sentMailOtps.length - 1];
       expect(user.resetOtpExpiresAt).toEqual(
         new Date(tPlus5m + 15 * 60 * 1000),
       );
@@ -331,7 +345,7 @@ describe('M9.2 Authentication, Refresh Token & OTP Security Integration Tests (R
 
       // 5. Valid OTP before expiration -> succeeds and clears resetOtp & resetOtpExpiresAt
       await authService.forgotPassword(user.email);
-      const otp3 = user.resetOtp!;
+      const otp3 = sentMailOtps[sentMailOtps.length - 1];
       (Date.now as jest.Mock).mockImplementation(
         () => tPlus5m + 10 * 60 * 1000,
       );

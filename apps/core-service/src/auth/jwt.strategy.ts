@@ -3,10 +3,14 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { UsersService } from '../users/users.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
-  constructor(configService: ConfigService) {
+  constructor(
+    configService: ConfigService,
+    private readonly usersService: UsersService,
+  ) {
     const secret = configService.get<string>('JWT_SECRET');
 
     if (!secret) {
@@ -24,15 +28,28 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     });
   }
 
-  async validate(payload: any) {
+  async validate(payload: { sub?: string; email?: string; role?: string }) {
     if (!payload || !payload.sub) {
       throw new UnauthorizedException('Token payload is invalid');
     }
+
+    const user = await this.usersService.findOne(payload.sub).catch(() => null);
+    if (!user) {
+      throw new UnauthorizedException(
+        'Account does not exist or is unauthorized',
+      );
+    }
+    if (user.status !== 'active') {
+      throw new UnauthorizedException('Account is banned or inactive');
+    }
+
+    const userId = user._id ? user._id.toString() : payload.sub;
     return {
-      userId: payload.sub,
-      sub: payload.sub,
-      email: payload.email,
-      role: payload.role || 'user',
+      userId,
+      sub: userId,
+      email: user.email || payload.email,
+      role: user.role || payload.role || 'user',
+      status: user.status,
     };
   }
 }

@@ -288,6 +288,17 @@ describe('Planning Service Authenticated Itinerary Integration (M10.12)', () => 
     mockHttpService.post.mockReset();
 
     mockHttpService.get.mockImplementation((url: string) => {
+      if (url.includes('/api/v1/internal/users/') && url.endsWith('/auth-status')) {
+        const parts = url.split('/');
+        const userId = decodeURIComponent(parts[parts.length - 2] || '');
+        return of({
+          data: {
+            userId,
+            status: 'active',
+            role: userId === ADMIN_ID ? 'admin' : 'user',
+          },
+        });
+      }
       if (url.includes('/api/v1/internal/restaurants/candidates')) {
         return of({
           data: {
