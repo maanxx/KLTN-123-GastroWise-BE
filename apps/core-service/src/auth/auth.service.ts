@@ -218,6 +218,10 @@ export class AuthService {
     return this.configService.get<string>('AUTH_ENCRYPTION_KEY');
   }
 
+  private _getAuthPreviousEncryptionKeys(): string | undefined {
+    return this.configService.get<string>('AUTH_ENCRYPTION_PREVIOUS_KEYS');
+  }
+
   // --- HÀM PRIVATE: Tạo Tokens ---
   private async _generateTokens(
     userId: string,
@@ -545,12 +549,26 @@ export class AuthService {
 
     const hashedPassword = await this._hashData(newPassword);
 
-    await this.usersService.update(user._id.toString(), {
-      password: hashedPassword,
-      resetOtp: null,
-      resetOtpExpiresAt: null,
-      hashedRefreshToken: null,
-    } as any);
+    if (
+      typeof this.usersService.consumeResetOtpAndUpdatePassword === 'function'
+    ) {
+      const consumed = await this.usersService.consumeResetOtpAndUpdatePassword(
+        user._id.toString(),
+        storedUser.resetOtp,
+        hashedPassword,
+        new Date(Date.now()),
+      );
+      if (!consumed) {
+        throw new BadRequestException(invalidOtpMessage);
+      }
+    } else {
+      await this.usersService.update(user._id.toString(), {
+        password: hashedPassword,
+        resetOtp: null,
+        resetOtpExpiresAt: null,
+        hashedRefreshToken: null,
+      } as any);
+    }
 
     return {
       message:
@@ -593,7 +611,12 @@ export class AuthService {
     }
 
     const encryptionKey = this._getAuthEncryptionKey();
-    const plainSecret = decryptTotpSecret(user.twoFactorSecret, encryptionKey);
+    const previousKeys = this._getAuthPreviousEncryptionKeys();
+    const plainSecret = decryptTotpSecret(
+      user.twoFactorSecret,
+      encryptionKey,
+      previousKeys,
+    );
     const isValid = authenticator.verify({
       token: code,
       secret: plainSecret,
@@ -607,7 +630,10 @@ export class AuthService {
     const updatePayload: Record<string, unknown> = {
       isTwoFactorEnabled: true,
     };
-    if (!isEncryptedTotpSecret(user.twoFactorSecret)) {
+    if (
+      !isEncryptedTotpSecret(user.twoFactorSecret) ||
+      Boolean(previousKeys?.trim())
+    ) {
       updatePayload.twoFactorSecret = encryptTotpSecret(
         plainSecret,
         encryptionKey,
@@ -646,7 +672,12 @@ export class AuthService {
 
     const { authenticator } = require('otplib');
     const encryptionKey = this._getAuthEncryptionKey();
-    const plainSecret = decryptTotpSecret(user.twoFactorSecret, encryptionKey);
+    const previousKeys = this._getAuthPreviousEncryptionKeys();
+    const plainSecret = decryptTotpSecret(
+      user.twoFactorSecret,
+      encryptionKey,
+      previousKeys,
+    );
     const isValid = authenticator.verify({
       token: totpCode,
       secret: plainSecret,
@@ -662,7 +693,10 @@ export class AuthService {
       password: hashedPassword,
       hashedRefreshToken: null,
     };
-    if (!isEncryptedTotpSecret(user.twoFactorSecret)) {
+    if (
+      !isEncryptedTotpSecret(user.twoFactorSecret) ||
+      Boolean(previousKeys?.trim())
+    ) {
       updatePayload.twoFactorSecret = encryptTotpSecret(
         plainSecret,
         encryptionKey,

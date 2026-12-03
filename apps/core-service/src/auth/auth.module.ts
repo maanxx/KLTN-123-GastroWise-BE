@@ -1,5 +1,5 @@
 // src/auth/auth.module.ts
-import { Module } from '@nestjs/common';
+import { Logger, Module, OnModuleInit } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { UsersModule } from '../users/users.module';
@@ -10,6 +10,7 @@ import { JwtStrategy } from './jwt.strategy';
 import { GoogleStrategy } from './google.strategy';
 import { RolesGuard } from './roles.guard';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
+import { parseAuthEncryptionKeyRing } from './auth-crypto.util';
 
 @Module({
   imports: [
@@ -34,4 +35,24 @@ import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
   ],
   exports: [AuthService, JwtStrategy, RolesGuard, JwtModule, PassportModule],
 })
-export class AuthModule {}
+export class AuthModule implements OnModuleInit {
+  private readonly logger = new Logger(AuthModule.name);
+
+  constructor(private readonly configService: ConfigService) {}
+
+  onModuleInit(): void {
+    parseAuthEncryptionKeyRing(
+      this.configService.get<string>('AUTH_ENCRYPTION_KEY'),
+      this.configService.get<string>('AUTH_ENCRYPTION_PREVIOUS_KEYS'),
+    );
+
+    if (
+      this.configService.get<string>('NODE_ENV') === 'production' &&
+      !this.configService.get<string>('REDIS_URL')
+    ) {
+      this.logger.warn(
+        'AuthRateLimitGuard is using per-process in-memory counters; configure a shared store (e.g. Redis) before scaling Core Service across multiple instances.',
+      );
+    }
+  }
+}

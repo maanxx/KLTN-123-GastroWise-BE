@@ -88,9 +88,30 @@ export function encryptTotpSecret(
   return `${TOTP_ENC_PREFIX}${iv.toString('base64')}:${authTag.toString('base64')}:${encrypted.toString('base64')}`;
 }
 
+export function parseAuthEncryptionKeyRing(
+  primaryRawKey?: string | null,
+  previousRawKeys?: string | null,
+): { primary: Buffer; allKeys: Buffer[] } {
+  const primary = parseAuthEncryptionKey(primaryRawKey);
+  const allKeys = [primary];
+
+  if (typeof previousRawKeys === 'string' && previousRawKeys.trim()) {
+    const entries = previousRawKeys
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (const entry of entries) {
+      allKeys.push(parseAuthEncryptionKey(entry));
+    }
+  }
+
+  return { primary, allKeys };
+}
+
 export function decryptTotpSecret(
   storedSecret: string,
   rawKey?: string | null,
+  previousRawKeys?: string | null,
 ): string {
   if (!storedSecret) {
     throw new Error('Missing stored TOTP secret');
@@ -100,7 +121,7 @@ export function decryptTotpSecret(
     return storedSecret;
   }
 
-  const key = parseAuthEncryptionKey(rawKey);
+  const { allKeys } = parseAuthEncryptionKeyRing(rawKey, previousRawKeys);
   const rest = storedSecret.slice(TOTP_ENC_PREFIX.length);
   const parts = rest.split(':');
   if (parts.length !== 3) {
@@ -120,11 +141,22 @@ export function decryptTotpSecret(
     throw new Error('Invalid encrypted TOTP secret parameters');
   }
 
-  const decipher = createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(authTag);
-  const decrypted = Buffer.concat([
-    decipher.update(ciphertext),
-    decipher.final(),
-  ]);
-  return decrypted.toString('utf8');
+  let lastError: unknown;
+  for (const key of allKeys) {
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]);
+      return decrypted.toString('utf8');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to decrypt TOTP secret with configured key ring');
 }

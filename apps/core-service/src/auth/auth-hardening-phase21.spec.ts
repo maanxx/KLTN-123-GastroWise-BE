@@ -24,6 +24,7 @@ jest.mock('otplib', () => ({
 }));
 
 import { AuthController } from './auth.controller';
+import { AuthModule } from './auth.module';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import {
@@ -139,6 +140,30 @@ describe('Phase 2.1 Backend Authentication Security Hardening (H-1 to H-4)', () 
       Object.assign(u, patch);
       return Promise.resolve(u);
     }),
+    consumeResetOtpAndUpdatePassword: jest.fn(
+      (
+        id: string,
+        expectedStoredOtp: string,
+        hashedPassword: string,
+        now: Date = new Date(),
+      ) => {
+        const u = usersStore.get(id);
+        if (
+          !u ||
+          u.status !== 'active' ||
+          u.resetOtp !== expectedStoredOtp ||
+          !u.resetOtpExpiresAt ||
+          u.resetOtpExpiresAt.getTime() <= now.getTime()
+        ) {
+          return Promise.resolve(null);
+        }
+        u.password = hashedPassword;
+        u.resetOtp = null;
+        u.resetOtpExpiresAt = null;
+        u.hashedRefreshToken = null;
+        return Promise.resolve(u);
+      },
+    ),
   };
 
   const mockConfigService = {
@@ -479,6 +504,221 @@ describe('Phase 2.1 Backend Authentication Security Hardening (H-1 to H-4)', () 
         legacyPlainSecret,
       );
       expect(user.hashedRefreshToken).toBeNull();
+    });
+  });
+
+  describe('PR #48 Follow-up: Atomic OTP, Independent Buckets & Key Lifecycle', () => {
+    it('prevents concurrent resetPassword requests from consuming the same OTP more than once', async () => {
+      const reg = (await authService.register({
+        username: 'race_user',
+        email: 'race@gastrowise.test',
+        password: 'OldPassword123!',
+      })) as unknown as AuthResult;
+      const userId = reg.user.id;
+      const oldRefreshToken = reg.refreshToken;
+
+      await authService.forgotPassword('race@gastrowise.test');
+      const otp = sentOtps[sentOtps.length - 1];
+
+      const results = await Promise.allSettled([
+        authService.resetPassword(
+          'race@gastrowise.test',
+          otp,
+          'FirstWinner123!',
+        ),
+        authService.resetPassword(
+          'race@gastrowise.test',
+          otp,
+          'SecondLoser123!',
+        ),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter((r) => r.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(usersStore.get(userId)?.resetOtp).toBeNull();
+      expect(usersStore.get(userId)?.hashedRefreshToken).toBeNull();
+      await expect(
+        authService.refresh(userId, oldRefreshToken),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('issues an atomic findOneAndUpdate conditional filter in UsersService.consumeResetOtpAndUpdatePassword', async () => {
+      const execMock = jest
+        .fn()
+        .mockResolvedValue({ _id: '507f1f77bcf86cd799439011' });
+      const findOneAndUpdateMock = jest
+        .fn()
+        .mockReturnValue({ exec: execMock });
+      const usersSvc = new UsersService(
+        { findOneAndUpdate: findOneAndUpdateMock } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      );
+
+      const now = new Date('2026-12-04T00:00:00.000Z');
+      await usersSvc.consumeResetOtpAndUpdatePassword(
+        '507f1f77bcf86cd799439011',
+        'hmac-sha256:abc',
+        'hashed_pw',
+        now,
+      );
+
+      expect(findOneAndUpdateMock).toHaveBeenCalledWith(
+        {
+          _id: '507f1f77bcf86cd799439011',
+          status: 'active',
+          resetOtp: 'hmac-sha256:abc',
+          resetOtpExpiresAt: { $gt: now },
+        },
+        {
+          $set: {
+            password: 'hashed_pw',
+            resetOtp: null,
+            resetOtpExpiresAt: null,
+            hashedRefreshToken: null,
+          },
+        },
+        { new: true },
+      );
+    });
+
+    it('supports legacy plaintext OTP verification and atomic consumption during transition', async () => {
+      const reg = (await authService.register({
+        username: 'legacy_otp_user',
+        email: 'legacy_otp@gastrowise.test',
+        password: 'OldPassword123!',
+      })) as unknown as AuthResult;
+      const user = usersStore.get(reg.user.id)!;
+      user.resetOtp = '654321';
+      user.resetOtpExpiresAt = new Date(Date.now() + 10 * 60_000);
+
+      await authService.resetPassword(
+        'legacy_otp@gastrowise.test',
+        '654321',
+        'NewPassword123!',
+      );
+      expect(user.resetOtp).toBeNull();
+      expect(user.hashedRefreshToken).toBeNull();
+    });
+
+    it('isolates rate-limit buckets independently across IPs and email accounts', () => {
+      const reflector = new Reflector();
+      const guard = new AuthRateLimitGuard(reflector, () => 1_700_000_000_000);
+      const makeCtx = (ip: string, email: string) => {
+        const handler = () => 'login';
+        Reflect.defineMetadata(
+          AUTH_RATE_LIMIT_KEY,
+          {
+            limit: 2,
+            windowMs: 60_000,
+            keyByEmail: true,
+          } as AuthRateLimitOptions,
+          handler,
+        );
+        return {
+          getHandler: () => handler,
+          getClass: () => AuthController,
+          switchToHttp: () => ({
+            getRequest: () => ({
+              ip,
+              method: 'POST',
+              route: { path: '/auth/login' },
+              body: { email },
+            }),
+            getResponse: () => ({ setHeader: jest.fn() }),
+          }),
+        } as unknown as ExecutionContext;
+      };
+
+      // Exhaust IP 1.1.1.1 + acct A
+      expect(guard.canActivate(makeCtx('1.1.1.1', 'a@test.com'))).toBe(true);
+      expect(guard.canActivate(makeCtx('1.1.1.1', 'a@test.com'))).toBe(true);
+      expect(() => guard.canActivate(makeCtx('1.1.1.1', 'a@test.com'))).toThrow(
+        HttpException,
+      );
+
+      // Different IP + different account remains unaffected
+      expect(guard.canActivate(makeCtx('2.2.2.2', 'b@test.com'))).toBe(true);
+
+      // Same IP (1.1.1.1) with different account is still blocked by IP bucket
+      expect(() => guard.canActivate(makeCtx('1.1.1.1', 'c@test.com'))).toThrow(
+        HttpException,
+      );
+
+      // Same account (a@test.com) from a fresh IP is still blocked by account bucket
+      expect(() => guard.canActivate(makeCtx('3.3.3.3', 'a@test.com'))).toThrow(
+        HttpException,
+      );
+    });
+
+    it('fails fast in AuthModule.onModuleInit when AUTH_ENCRYPTION_KEY or previous keys are missing/invalid', () => {
+      const badMissing = new AuthModule({
+        get: () => undefined,
+      } as unknown as ConfigService);
+      expect(() => badMissing.onModuleInit()).toThrow(/AUTH_ENCRYPTION_KEY/);
+
+      const badPrev = new AuthModule({
+        get: (k: string) => {
+          if (k === 'AUTH_ENCRYPTION_KEY') return AUTH_ENCRYPTION_KEY;
+          if (k === 'AUTH_ENCRYPTION_PREVIOUS_KEYS') return 'invalid-key';
+          return undefined;
+        },
+      } as unknown as ConfigService);
+      expect(() => badPrev.onModuleInit()).toThrow(/32 bytes/);
+
+      const validModule = new AuthModule({
+        get: (k: string) => {
+          if (k === 'AUTH_ENCRYPTION_KEY') return AUTH_ENCRYPTION_KEY;
+          if (k === 'AUTH_ENCRYPTION_PREVIOUS_KEYS') return AUTH_ENCRYPTION_KEY;
+          return undefined;
+        },
+      } as unknown as ConfigService);
+      expect(() => validModule.onModuleInit()).not.toThrow();
+    });
+
+    it('decrypts TOTP secrets encrypted under a rotated previous key and re-encrypts with the primary key', async () => {
+      const oldKey =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const newKey =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const secret = mockAuthenticator.generateSecret();
+      const oldCiphertext = encryptTotpSecret(secret, oldKey);
+
+      expect(() => decryptTotpSecret(oldCiphertext, newKey)).toThrow();
+      expect(decryptTotpSecret(oldCiphertext, newKey, oldKey)).toBe(secret);
+
+      const reg = (await authService.register({
+        username: 'rotated_user',
+        email: 'rotated@gastrowise.test',
+        password: 'OldPassword123!',
+      })) as unknown as AuthResult;
+      const user = usersStore.get(reg.user.id)!;
+      user.twoFactorSecret = oldCiphertext;
+      user.isTwoFactorEnabled = true;
+
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'JWT_SECRET') return JWT_SECRET;
+        if (key === 'JWT_REFRESH_SECRET') return JWT_REFRESH_SECRET;
+        if (key === 'AUTH_ENCRYPTION_KEY') return newKey;
+        if (key === 'AUTH_ENCRYPTION_PREVIOUS_KEYS') return oldKey;
+        return undefined;
+      });
+
+      const code = `TOTP_${secret.slice(0, 6)}`;
+      await authService.resetPasswordWith2FA(
+        'rotated@gastrowise.test',
+        code,
+        'RotatedPass123!',
+      );
+
+      // Re-encrypted under newKey (decryptable without oldKey)
+      expect(decryptTotpSecret(user.twoFactorSecret, newKey)).toBe(secret);
     });
   });
 });

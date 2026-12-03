@@ -19,15 +19,22 @@
 
 ---
 
-## 2. Environment Configuration (`AUTH_ENCRYPTION_KEY`)
+## 2. Encryption Key Lifecycle (`AUTH_ENCRYPTION_KEY` & Key-Ring Rotation)
 
-- **Variable:** `AUTH_ENCRYPTION_KEY` (required for OTP HMAC hashing and 2FA AES-256-GCM encryption/decryption).
+- **Primary Variable:** `AUTH_ENCRYPTION_KEY` (required for OTP HMAC hashing and 2FA AES-256-GCM encryption/decryption).
+- **Previous Keys Variable:** `AUTH_ENCRYPTION_PREVIOUS_KEYS` (optional comma-separated list of retired 32-byte keys for zero-downtime TOTP secret decryption during rotation).
 - **Format:** Exactly **32 bytes**, encoded as **64 hexadecimal characters** or **32-byte base64**.
 - **Generation:**
   ```bash
   openssl rand -hex 32
   ```
-- **Fail-Closed Policy:** Missing or malformed `AUTH_ENCRYPTION_KEY` throws an explicit configuration error. No hardcoded fallback key is used.
+- **Startup Validation (Fail Fast):** `AuthModule.onModuleInit()` calls `parseAuthEncryptionKeyRing(...)` during Core Service bootstrap and fails immediately if `AUTH_ENCRYPTION_KEY` is missing/invalid or if any entry in `AUTH_ENCRYPTION_PREVIOUS_KEYS` is invalid.
+- **Backup & Recovery:** Store `AUTH_ENCRYPTION_KEY` in the deployment platform's encrypted secret manager (e.g., Render Environment / Vault) and maintain an offline encrypted backup. Never commit secrets to Git. If the active key is lost without backup, existing `enc:v1:` TOTP secrets cannot be decrypted and affected users must go through an admin-verified 2FA reset.
+- **Zero-Downtime Key Rotation Procedure:**
+  1. Generate `NEW_KEY` (`openssl rand -hex 32`).
+  2. Set `AUTH_ENCRYPTION_PREVIOUS_KEYS=<OLD_KEY>` (or append `<OLD_KEY>` to the existing comma-separated list) and update `AUTH_ENCRYPTION_KEY=<NEW_KEY>`.
+  3. Restart Core Service. New 2FA secrets and OTPs use `NEW_KEY`; existing `enc:v1:` 2FA secrets decrypt seamlessly via `AUTH_ENCRYPTION_PREVIOUS_KEYS` and automatically re-encrypt under `NEW_KEY` on `enable2FA` / `resetPasswordWith2FA`.
+  4. Once all active `enc:v1:` secrets have rotated (or after an offline re-encryption batch), remove `<OLD_KEY>` from `AUTH_ENCRYPTION_PREVIOUS_KEYS`.
 
 ---
 
@@ -51,4 +58,4 @@
 | `POST /api/v1/auth/2fa/enable` | 15 min | 5 (strict) | Client IP + authenticated `userId` |
 | `POST /api/v1/auth/2fa/reset-password` | 15 min | 5 (strict) | Client IP + normalized `email` |
 
-**Deployment Limitation:** `AuthRateLimitGuard` uses an in-memory per-process `Map`. In a single-instance deployment (such as Render single-service), this enforces limits reliably; in a multi-instance horizontally scaled deployment, counters are per-instance and should be backed by a shared store (e.g., Redis) when scaling beyond one Core Service instance.
+**Deployment Limitation & Safety Recommendation:** `AuthRateLimitGuard` uses an in-memory per-process `Map`. In a single-instance deployment (such as Render single-service), this enforces limits reliably; in a multi-instance horizontally scaled deployment, per-process counters are **not** globally synchronized (an attacker could multiply attempts by the number of instances). `AuthModule.onModuleInit()` logs a warning in `NODE_ENV=production` when `REDIS_URL` is unset. Before scaling Core Service beyond one instance, configure a shared store (e.g., Redis) for `AuthRateLimitGuard`.
