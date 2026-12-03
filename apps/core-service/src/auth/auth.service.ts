@@ -15,8 +15,14 @@ import {
   randomBytes,
   randomInt,
   randomUUID,
-  timingSafeEqual,
 } from 'crypto';
+import {
+  decryptTotpSecret,
+  encryptTotpSecret,
+  hashResetOtp,
+  isEncryptedTotpSecret,
+  verifyResetOtp,
+} from './auth-crypto.util';
 import { normalizeEmail } from '@shared/utils/email.util';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -208,13 +214,12 @@ export class AuthService {
     return bcrypt.hash(data, salt);
   }
 
-  private _verifyOtpMatch(expectedOtp: string, providedOtp: string): boolean {
-    const a = Buffer.from(String(expectedOtp), 'utf8');
-    const b = Buffer.from(String(providedOtp), 'utf8');
-    if (a.length !== b.length) {
-      return false;
-    }
-    return timingSafeEqual(a, b);
+  private _getAuthEncryptionKey(): string | undefined {
+    return this.configService.get<string>('AUTH_ENCRYPTION_KEY');
+  }
+
+  private _getAuthPreviousEncryptionKeys(): string | undefined {
+    return this.configService.get<string>('AUTH_ENCRYPTION_PREVIOUS_KEYS');
   }
 
   // --- HÀM PRIVATE: Tạo Tokens ---
@@ -407,11 +412,12 @@ export class AuthService {
 
     // Tạo mã OTP ngẫu nhiên 6 chữ số (CSPRNG) + thời hạn 15 phút
     const otp = randomInt(100000, 1000000).toString();
+    const hashedOtp = hashResetOtp(otp, this._getAuthEncryptionKey());
     const resetOtpExpiresAt = new Date(Date.now() + RESET_OTP_TTL_MS);
 
-    // Lưu OTP và thời hạn vào DB (thay thế hoàn toàn OTP cũ nếu gửi lại)
+    // Lưu HMAC-SHA256 digest của OTP và thời hạn vào DB (thay thế hoàn toàn OTP cũ nếu gửi lại)
     await this.usersService.update(user._id.toString(), {
-      resetOtp: otp,
+      resetOtp: hashedOtp,
       resetOtpExpiresAt,
     } as any);
 
@@ -513,6 +519,11 @@ export class AuthService {
     if (!user) {
       throw new BadRequestException('Email không tồn tại!');
     }
+    if (user.status === 'banned') {
+      throw new ForbiddenException(
+        'Tài khoản của bạn đã bị khóa bởi Quản trị viên!',
+      );
+    }
 
     const storedUser = user as unknown as {
       resetOtp?: string | null;
@@ -530,17 +541,23 @@ export class AuthService {
       throw new BadRequestException(invalidOtpMessage);
     }
 
-    if (!this._verifyOtpMatch(storedUser.resetOtp, otp)) {
+    if (
+      !verifyResetOtp(storedUser.resetOtp, otp, this._getAuthEncryptionKey())
+    ) {
       throw new BadRequestException(invalidOtpMessage);
     }
 
     const hashedPassword = await this._hashData(newPassword);
 
-    await this.usersService.update(user._id.toString(), {
-      password: hashedPassword,
-      resetOtp: null,
-      resetOtpExpiresAt: null,
-    } as any);
+    const consumed = await this.usersService.consumeResetOtpAndUpdatePassword(
+      user._id.toString(),
+      storedUser.resetOtp,
+      hashedPassword,
+      new Date(Date.now()),
+    );
+    if (!consumed) {
+      throw new BadRequestException(invalidOtpMessage);
+    }
 
     return {
       message:
@@ -557,9 +574,15 @@ export class AuthService {
     const secret = authenticator.generateSecret();
     const otpauthUrl = authenticator.keyuri(user.email, 'GastroWise', secret);
     const qrCodeUrl = await QRCode.toDataURL(otpauthUrl);
+    const encryptedSecret = encryptTotpSecret(
+      secret,
+      this._getAuthEncryptionKey(),
+    );
 
-    // Lưu tạm secret
-    await this.usersService.update(userId, { twoFactorSecret: secret } as any);
+    // Lưu secret đã mã hóa AES-256-GCM
+    await this.usersService.update(userId, {
+      twoFactorSecret: encryptedSecret,
+    } as any);
 
     return {
       secret,
@@ -576,9 +599,16 @@ export class AuthService {
       throw new BadRequestException('Chưa tạo secret 2FA!');
     }
 
+    const encryptionKey = this._getAuthEncryptionKey();
+    const previousKeys = this._getAuthPreviousEncryptionKeys();
+    const plainSecret = decryptTotpSecret(
+      user.twoFactorSecret,
+      encryptionKey,
+      previousKeys,
+    );
     const isValid = authenticator.verify({
       token: code,
-      secret: user.twoFactorSecret,
+      secret: plainSecret,
     });
     if (!isValid) {
       throw new BadRequestException(
@@ -586,7 +616,20 @@ export class AuthService {
       );
     }
 
-    await this.usersService.update(userId, { isTwoFactorEnabled: true } as any);
+    const updatePayload: Record<string, unknown> = {
+      isTwoFactorEnabled: true,
+    };
+    if (
+      !isEncryptedTotpSecret(user.twoFactorSecret) ||
+      Boolean(previousKeys?.trim())
+    ) {
+      updatePayload.twoFactorSecret = encryptTotpSecret(
+        plainSecret,
+        encryptionKey,
+      );
+    }
+
+    await this.usersService.update(userId, updatePayload as any);
     return {
       message: 'Đã kích hoạt bảo mật 2 lớp Google Authenticator thành công!',
     };
@@ -598,11 +641,17 @@ export class AuthService {
     totpCode: string,
     newPassword: string,
   ) {
+    const normalizedEmail = normalizeEmail(email);
     const user = await this.usersService
-      .findOneByEmail(email)
+      .findOneByEmail(normalizedEmail)
       .catch(() => null);
     if (!user) {
       throw new BadRequestException('Email không tồn tại!');
+    }
+    if (user.status === 'banned') {
+      throw new ForbiddenException(
+        'Tài khoản của bạn đã bị khóa bởi Quản trị viên!',
+      );
     }
     if (!user.isTwoFactorEnabled || !user.twoFactorSecret) {
       throw new BadRequestException(
@@ -611,9 +660,16 @@ export class AuthService {
     }
 
     const { authenticator } = require('otplib');
+    const encryptionKey = this._getAuthEncryptionKey();
+    const previousKeys = this._getAuthPreviousEncryptionKeys();
+    const plainSecret = decryptTotpSecret(
+      user.twoFactorSecret,
+      encryptionKey,
+      previousKeys,
+    );
     const isValid = authenticator.verify({
       token: totpCode,
-      secret: user.twoFactorSecret,
+      secret: plainSecret,
     });
     if (!isValid) {
       throw new BadRequestException(
@@ -622,9 +678,21 @@ export class AuthService {
     }
 
     const hashedPassword = await this._hashData(newPassword);
-    await this.usersService.update(user._id.toString(), {
+    const updatePayload: Record<string, unknown> = {
       password: hashedPassword,
-    } as any);
+      hashedRefreshToken: null,
+    };
+    if (
+      !isEncryptedTotpSecret(user.twoFactorSecret) ||
+      Boolean(previousKeys?.trim())
+    ) {
+      updatePayload.twoFactorSecret = encryptTotpSecret(
+        plainSecret,
+        encryptionKey,
+      );
+    }
+
+    await this.usersService.update(user._id.toString(), updatePayload as any);
 
     return {
       message: 'Đặt lại mật khẩu bằng Google Authenticator thành công!',

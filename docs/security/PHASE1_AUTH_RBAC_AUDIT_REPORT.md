@@ -1,7 +1,7 @@
 # GastroWise — Phase 1: Authentication & Authorization Audit Report
 
 - **Date:** 2026-12-04
-- **Mode:** Read-Only Audit (Zero application code modified; zero database/Atlas/email mutations)
+- **Mode:** Phase 1 Read-Only Audit *(Updated in Phase 2.1 to track remediation status)*
 - **Repositories Audited (all on `main`):**
   1. **Backend:** `maanxx/KLTN-123-GastroWise-BE`
   2. **User Web:** `maanxx/KLTN-123-GastroWise-FE` *(note: local repo directory for User Web)*
@@ -67,29 +67,20 @@
 ## D. Prioritized Security Findings
 
 ### CRITICAL
-1. **[C-1] Privilege Escalation & Self-Unban via `PATCH /api/v1/auth/profile`**
-   - **Evidence:** `KLTN-123-GastroWise-BE/apps/core-service/src/auth/auth.controller.ts:100-108`, `auth.service.ts:378-384`, `users/dto/update-user.dto.ts:45-51`. `AuthController.updateProfile` passes `UpdateUserDto` (which allows `role` and `status`) directly to `findByIdAndUpdate` without stripping privileged fields.
-   - **Impact:** Any authenticated user can self-promote to `admin` or set `status: 'active'`.
-   - **Remediation:** Create a dedicated `UpdateProfileDto` omitting `role` and `status` (or strip them in `AuthService.updateProfile`). **Priority: P0.**
+1. **[C-1] Privilege Escalation & Self-Unban via `PATCH /api/v1/auth/profile`** — **FIXED (PR #46)**
+   - **Evidence:** `KLTN-123-GastroWise-BE/apps/core-service/src/auth/auth.controller.ts`, `auth.service.ts`, `auth/dto/update-profile.dto.ts`, `users/users.service.ts`.
+   - **Remediation Applied:** Dedicated `UpdateProfileDto` + explicit profile field allowlisting (`updateProfile`) + `super_admin` RBAC consistency (`PR #46` & `PR #47`).
 
 ### HIGH
-2. **[H-1] Banned Users Retain Access Until JWT Expiration (`1d`)**
-   - **Evidence:** `apps/core-service/src/auth/jwt.strategy.ts:27-37`, `apps/planning-service/src/auth/jwt.strategy.ts:26-36`, `auth.service.ts:234`.
-   - **Impact:** Banning an account does not block existing `1d` JWTs on Core or Planning.
-   - **Remediation:** Check user `status !== 'banned'` in `Core` `JwtStrategy.validate()` (or via short-lived 15m access tokens + refresh revocation). **Priority: P1.**
-3. **[H-2] Password Reset Does Not Revoke Existing Refresh Tokens**
-   - **Evidence:** `apps/core-service/src/auth/auth.service.ts:532-536, 618-620` (`resetPassword` & `resetPasswordWith2FA` omit `hashedRefreshToken: null`).
-   - **Impact:** Compromised `7d` refresh tokens survive password resets.
-   - **Remediation:** Set `hashedRefreshToken: null` on every password reset. **Priority: P1.**
-4. **[H-3] Missing Rate Limiting / Brute-Force Protection**
-   - **Evidence:** No `@nestjs/throttler` in `package.json` or `auth.controller.ts`.
-   - **Impact:** 6-digit OTPs/TOTPs and `/auth/login`, `/auth/forgot-password` can be brute-forced or abused for email bombing.
-   - **Remediation:** Install `@nestjs/throttler` with strict per-IP/per-email limits on auth & OTP endpoints. **Priority: P1.**
-5. **[H-4] Plaintext `resetOtp` and `twoFactorSecret` in MongoDB**
-   - **Evidence:** `user.schema.ts:94-101`, `auth.service.ts:402-409, 555`.
-   - **Impact:** DB dump or read access compromises active OTPs and 2FA TOTP seeds.
-   - **Remediation:** Hash `resetOtp` (SHA-256/HMAC) and encrypt `twoFactorSecret` (AES-256-GCM). **Priority: P1.**
-6. **[H-5] XSS Token Exposure in Web/Admin/Mobile-Web Storage**
+2. **[H-1] Banned Users Retain Access Until JWT Expiration (`1d`)** — **FIXED (Phase 2.1)**
+   - **Remediation Applied:** `Core` `JwtStrategy.validate` verifies `UsersService.findOne(sub)` (`status === 'active'`), and `Planning` `JwtStrategy.validate` verifies `GET /api/v1/internal/users/:id/auth-status` via `CoreApiClient` (`InternalAuthGuard`).
+3. **[H-2] Password Reset Does Not Revoke Existing Refresh Tokens** — **FIXED (Phase 2.1)**
+   - **Remediation Applied:** `AuthService.resetPassword` and `AuthService.resetPasswordWith2FA` atomically set `hashedRefreshToken: null` and reject banned accounts.
+4. **[H-3] Missing Rate Limiting / Brute-Force Protection** — **FIXED (Phase 2.1)**
+   - **Remediation Applied:** Added `AuthRateLimitGuard` + `@AuthRateLimit` on `register`, `login`, `forgot-password`, `reset-password`, `2fa/generate`, `2fa/enable`, and `2fa/reset-password` (HTTP `429` + `Retry-After`).
+5. **[H-4] Plaintext `resetOtp` and `twoFactorSecret` in MongoDB** — **FIXED (Phase 2.1)**
+   - **Remediation Applied:** `resetOtp` is stored as `hmac-sha256:<hex>` (`timingSafeEqual` verification) and `twoFactorSecret` is encrypted at rest with AES-256-GCM (`enc:v1:...`) using `AUTH_ENCRYPTION_KEY`, with legacy plaintext compatibility.
+6. **[H-5] XSS Token Exposure in Web/Admin/Mobile-Web Storage** — **OPEN**
    - **Evidence:** `KLTN-123-GastroWise-FE/src/lib/utils/storage.ts:6-61`, `KLTN-123-GastroWise-Admin-FE/src/shared/lib/auth.ts:96-97`, `KLTN-123-GastroWise-Mobile/src/lib/storage/authStorage.ts:5-27`.
    - **Impact:** Any XSS script can exfiltrate JWTs from `localStorage`/`sessionStorage`.
    - **Remediation:** Move Web/Admin tokens to `HttpOnly; Secure; SameSite=Lax` cookies or short-lived memory tokens + `HttpOnly` refresh cookie. **Priority: P1.**

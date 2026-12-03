@@ -249,6 +249,40 @@ export class UsersService {
       .exec();
   }
 
+  /**
+   * Atomically verifies active status, matching OTP (digest or legacy), and non-expired TTL,
+   * then consumes the OTP, updates the password, and revokes any active refresh token.
+   */
+  async consumeResetOtpAndUpdatePassword(
+    userId: string,
+    expectedStoredOtp: string,
+    hashedPassword: string,
+    now: Date = new Date(),
+  ): Promise<UserDocument | null> {
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return null;
+    }
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: userId,
+          status: 'active',
+          resetOtp: expectedStoredOtp,
+          resetOtpExpiresAt: { $gt: now },
+        },
+        {
+          $set: {
+            password: hashedPassword,
+            resetOtp: null,
+            resetOtpExpiresAt: null,
+            hashedRefreshToken: null,
+          },
+        },
+        { new: true },
+      )
+      .exec();
+  }
+
   async updateProfile(
     userId: string,
     updateProfileDto: UpdateProfileDto,

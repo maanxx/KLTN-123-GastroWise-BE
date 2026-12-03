@@ -25,6 +25,10 @@ import {
   ResetPasswordDto,
 } from './dto/auth-actions.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import {
+  AuthRateLimit,
+  AuthRateLimitGuard,
+} from './guards/auth-rate-limit.guard';
 import { Request } from 'express';
 import type { Response } from 'express'; // Import Response từ express
 import { AuthGuard } from '@nestjs/passport';
@@ -64,12 +68,16 @@ export class AuthController {
     );
   }
 
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByEmail: true })
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   register(@Body() registerDto: RegisterDto) {
     return this.authService.register(registerDto);
   }
 
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 10, windowMs: 15 * 60 * 1000, keyByEmail: true })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   login(@Body() loginDto: LoginDto) {
@@ -146,6 +154,8 @@ export class AuthController {
     };
   }
 
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByEmail: true })
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   forgotPassword(@Body() body: ForgotPasswordDto) {
@@ -155,6 +165,8 @@ export class AuthController {
     return this.authService.forgotPassword(body.email);
   }
 
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByEmail: true })
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   resetPassword(@Body() body: ResetPasswordDto) {
@@ -171,20 +183,24 @@ export class AuthController {
   }
 
   // --- 2FA GOOGLE AUTHENTICATOR ENDPOINTS ---
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 10, windowMs: 15 * 60 * 1000, keyByUserId: true })
   @Post('2fa/generate')
   @HttpCode(HttpStatus.OK)
   generate2FA(@Req() req: RequestWithUser) {
     return this.authService.generate2FA(req.user.sub);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByUserId: true })
   @Post('2fa/enable')
   @HttpCode(HttpStatus.OK)
   enable2FA(@Req() req: RequestWithUser, @Body() body: Enable2FADto) {
     return this.authService.enable2FA(req.user.sub, body.code);
   }
 
+  @UseGuards(AuthRateLimitGuard)
+  @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByEmail: true })
   @Post('2fa/reset-password')
   @HttpCode(HttpStatus.OK)
   resetPasswordWith2FA(@Body() body: ResetPassword2FADto) {
