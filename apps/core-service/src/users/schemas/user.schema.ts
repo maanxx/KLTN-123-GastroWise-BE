@@ -106,6 +106,9 @@ export class User {
 
   @Prop({ required: false, type: Date, default: null })
   resetOtpExpiresAt?: Date | null;
+
+  @Prop({ required: false, type: Number, default: 0 })
+  resetOtpAttempts?: number;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

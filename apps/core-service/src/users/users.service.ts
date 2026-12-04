@@ -101,17 +101,26 @@ export class UsersService {
   }
 
   async findAll(query: any = {}): Promise<any> {
-    const page = parseInt(query.page, 10) || 1;
-    const limit = parseInt(query.limit, 10) || 10;
+    const rawPage = Number(query?.page);
+    const page =
+      Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const rawLimit = Number(query?.limit);
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 1
+        ? Math.min(Math.floor(rawLimit), 100)
+        : 10;
     const skip = (page - 1) * limit;
 
     const filter: any = {};
-    if (query.search) {
+    if (typeof query?.search === 'string' && query.search.trim()) {
+      const escapedSearch = escapeRegexLiteral(
+        query.search.trim().slice(0, 100),
+      );
       filter.$or = [
-        { username: { $regex: query.search, $options: 'i' } },
-        { email: { $regex: query.search, $options: 'i' } },
-        { firstName: { $regex: query.search, $options: 'i' } },
-        { lastName: { $regex: query.search, $options: 'i' } },
+        { username: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
+        { firstName: { $regex: escapedSearch, $options: 'i' } },
+        { lastName: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
     if (query.role && query.role !== 'all') {
@@ -250,8 +259,58 @@ export class UsersService {
   }
 
   /**
-   * Atomically verifies active status, matching OTP (digest or legacy), and non-expired TTL,
-   * then consumes the OTP, updates the password, and revokes any active refresh token.
+   * Atomically increments resetOtpAttempts and invalidates resetOtp + resetOtpExpiresAt
+   * in the same single-document MongoDB pipeline update once maxAttempts is reached.
+   */
+  async recordFailedResetOtpAttempt(
+    userId: string,
+    maxAttempts: number = 5,
+  ): Promise<UserDocument | null> {
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return null;
+    }
+    return this.userModel
+      .findOneAndUpdate(
+        {
+          _id: userId,
+          resetOtp: { $ne: null },
+        },
+        [
+          {
+            $set: {
+              resetOtpAttempts: {
+                $add: [{ $ifNull: ['$resetOtpAttempts', 0] }, 1],
+              },
+            },
+          },
+          {
+            $set: {
+              resetOtp: {
+                $cond: [
+                  { $gte: ['$resetOtpAttempts', maxAttempts] },
+                  null,
+                  '$resetOtp',
+                ],
+              },
+              resetOtpExpiresAt: {
+                $cond: [
+                  { $gte: ['$resetOtpAttempts', maxAttempts] },
+                  null,
+                  '$resetOtpExpiresAt',
+                ],
+              },
+            },
+          },
+        ],
+        { new: true },
+      )
+      .exec();
+  }
+
+  /**
+   * Atomically verifies active status, attempts < 5, matching OTP (digest or legacy),
+   * and non-expired TTL, then consumes the OTP, updates the password, resets attempts,
+   * and revokes any active refresh token.
    */
   async consumeResetOtpAndUpdatePassword(
     userId: string,
@@ -269,12 +328,17 @@ export class UsersService {
           status: 'active',
           resetOtp: expectedStoredOtp,
           resetOtpExpiresAt: { $gt: now },
+          $or: [
+            { resetOtpAttempts: { $lt: 5 } },
+            { resetOtpAttempts: { $exists: false } },
+          ],
         },
         {
           $set: {
             password: hashedPassword,
             resetOtp: null,
             resetOtpExpiresAt: null,
+            resetOtpAttempts: 0,
             hashedRefreshToken: null,
           },
         },

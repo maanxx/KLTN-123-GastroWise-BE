@@ -1,10 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { join } from 'path';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { CorrelationIdMiddleware } from '@shared/utils/correlation-id.middleware';
 import { resolveCorsAllowedOrigins } from '@shared/utils/cors-origins.util';
+import { UPLOADS_ROOT_DIR } from './auth/avatar-upload.util';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -23,8 +23,8 @@ async function bootstrap() {
   // Global prefix for API versioning (aligns with Mobile /api/v1 prefix)
   app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
 
-  // Static assets for uploaded files
-  app.useStaticAssets(join(__dirname, '..', '..', '..', 'uploads'), {
+  // Static assets for uploaded files (aligned with AVATAR_UPLOAD_DIR)
+  app.useStaticAssets(UPLOADS_ROOT_DIR, {
     prefix: '/uploads/',
   });
 
