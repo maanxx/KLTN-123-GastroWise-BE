@@ -521,7 +521,7 @@ const MAX_RESULTS_PER_CHUNK_FACTOR = 4;
  * `normalizedNameAddressKey`, and compound exact `(tenQuan, diaChi)`), avoiding
  * broad regex scans and bounding per-chunk result cardinality.
  */
-async function fetchTargetedMatchingRestaurants(
+export async function fetchTargetedMatchingRestaurants(
   restaurantsCol: Collection<RestaurantDocRecord>,
   candidates: readonly NormalizedRestaurantCandidate[],
   resultsPerChunkFactor: number = MAX_RESULTS_PER_CHUNK_FACTOR,

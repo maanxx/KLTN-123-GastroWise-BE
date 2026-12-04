@@ -90,6 +90,19 @@ export class Restaurant {
   @Prop({ required: false })
   quarantineReason?: string;
 
+  // [M13.3] Admin review outcome (optional; absent on legacy documents).
+  @Prop({ required: false, enum: ['approved', 'rejected'] })
+  reviewStatus?: 'approved' | 'rejected';
+
+  @Prop({ required: false })
+  reviewedAt?: Date;
+
+  @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false })
+  reviewedBy?: mongoose.Types.ObjectId;
+
+  @Prop({ required: false, maxlength: 500 })
+  reviewNote?: string;
+
   // --- Nghiệp vụ Quản trị Nhà hàng (Admin & AI Badges) ---
   @Prop({ default: false })
   isVerified: boolean; // Quán ăn uy tín đã xác thực

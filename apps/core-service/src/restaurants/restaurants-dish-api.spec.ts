@@ -693,11 +693,19 @@ describe('M10.5 Restaurant & Dish Read APIs', () => {
       });
 
       const calls = restaurantModel.find.mock.calls as Array<
-        [{ $or?: Array<Record<string, unknown>> }]
+        [{ $and?: Array<Record<string, unknown>> }]
       >;
       const filter = calls[0][0];
-      expect(Array.isArray(filter.$or)).toBe(true);
-      const serialized = JSON.stringify(filter.$or);
+      // [M13.3] The public visibility rule is ANDed with the keyword clause.
+      expect(Array.isArray(filter.$and)).toBe(true);
+      expect(filter.$and).toContainEqual({
+        status: { $in: ['open', null] },
+        requiresManualReview: { $ne: true },
+        reviewStatus: { $ne: 'rejected' },
+      });
+      const keywordClause = filter.$and!.find((c) => Array.isArray(c.$or));
+      expect(keywordClause).toBeDefined();
+      const serialized = JSON.stringify(keywordClause!.$or);
       expect(serialized).toContain(restId2);
       expect(serialized).toContain('tenQuan');
     });

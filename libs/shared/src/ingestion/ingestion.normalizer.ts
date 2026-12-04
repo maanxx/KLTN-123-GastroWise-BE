@@ -348,7 +348,50 @@ function extractOpeningHours(doc: Record<string, unknown>): string {
   return `${pad(openH)}:${pad(openM)} - ${pad(closeH)}:${pad(closeM)}`;
 }
 
+function isPresentValue(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    !(typeof value === 'string' && value.trim().length === 0)
+  );
+}
+
+/**
+ * [M13.3] Detects price inputs that are present but unusable: negative
+ * amounts, non-numeric min/max values, min > max, or free text with no digits.
+ * Such prices are cleared (never guessed) and flagged INVALID_PRICE_RANGE,
+ * matching the cluster01 normalizer.
+ */
+function detectInvalidPrice(doc: Record<string, unknown>): string | null {
+  const rawMin = isPresentValue(doc.PriceMin) ? doc.PriceMin : doc.giaMin;
+  const rawMax = isPresentValue(doc.PriceMax) ? doc.PriceMax : doc.giaMax;
+  const pMin = readOptionalFiniteNumber(rawMin);
+  const pMax = readOptionalFiniteNumber(rawMax);
+  if (
+    (isPresentValue(rawMin) && pMin === undefined) ||
+    (isPresentValue(rawMax) && pMax === undefined)
+  ) {
+    return 'Price min/max is not a number';
+  }
+  if ((pMin !== undefined && pMin < 0) || (pMax !== undefined && pMax < 0)) {
+    return 'Price is negative';
+  }
+  if (pMin !== undefined && pMax !== undefined && pMin > 0 && pMin > pMax) {
+    return 'Price min is greater than price max';
+  }
+  if (pMin === undefined && pMax === undefined) {
+    const rawText = readText(doc, ['giaCa', 'priceRange', 'price']);
+    if (rawText.length > 0 && !/\d/.test(rawText)) {
+      return 'Price text contains no amount';
+    }
+  }
+  return null;
+}
+
 function extractPriceRange(doc: Record<string, unknown>): string {
+  if (detectInvalidPrice(doc)) {
+    return '';
+  }
   const pMin =
     readOptionalFiniteNumber(doc.PriceMin) ??
     readOptionalFiniteNumber(doc.giaMin);
@@ -908,9 +951,24 @@ export function validateAndNormalizeRestaurantRecord(
   }
 
   // Price (never fabricate 50.000đ when 0 or missing)
+  const invalidPriceReason = detectInvalidPrice(payload);
   const giaCa = extractPriceRange(payload);
   const missingPrice = giaCa.length === 0;
-  if (missingPrice) {
+  if (invalidPriceReason) {
+    warnings.push({
+      recordIndex,
+      field: 'PriceMin/PriceMax',
+      errorCode: 'INVALID_PRICE_RANGE',
+      reason: `${invalidPriceReason}; storing empty giaCa without fabrication.`,
+      severity: 'warning',
+      sourceId: externalSourceId,
+      originalValue: sanitizeDiagnosticValue({
+        PriceMin: payload.PriceMin ?? payload.giaMin,
+        PriceMax: payload.PriceMax ?? payload.giaMax,
+        giaCa: payload.giaCa ?? payload.priceRange ?? payload.price,
+      }),
+    });
+  } else if (missingPrice) {
     warnings.push({
       recordIndex,
       field: 'PriceMin/PriceMax',

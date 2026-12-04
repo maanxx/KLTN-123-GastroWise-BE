@@ -9,6 +9,7 @@ import { Restaurant, RestaurantSchema } from './schemas/restaurant.schema';
 import { MenuItem, MenuItemSchema } from './schemas/menu-item.schema';
 import { Review, ReviewSchema } from '../reviews/schemas/review.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
+import { AuditLog, AuditLogSchema } from '../users/schemas/audit-log.schema';
 import {
   FavoriteCollection,
   FavoriteCollectionSchema,
@@ -26,6 +27,7 @@ import { AuthModule } from '../auth/auth.module';
       { name: Review.name, schema: ReviewSchema },
       { name: User.name, schema: UserSchema },
       { name: FavoriteCollection.name, schema: FavoriteCollectionSchema },
+      { name: AuditLog.name, schema: AuditLogSchema },
     ]),
     HttpModule,
     TasteDnaModule,
