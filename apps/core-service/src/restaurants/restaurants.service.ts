@@ -23,6 +23,8 @@ import { firstValueFrom } from 'rxjs';
 import FormData from 'form-data';
 import {
   AI_TIMEOUT_MS,
+  AiPredictFoodResponse,
+  AiWeatherResponse,
   MAX_FOOD_IMAGE_BYTES,
   describeAiError,
   isAllowedFoodImageMime,
@@ -754,7 +756,7 @@ export class RestaurantsService {
       );
     }
 
-    let aiData: any;
+    let aiData: AiPredictFoodResponse;
     try {
       const formData = new FormData();
       formData.append('file', Buffer.from(file.buffer), {
@@ -763,14 +765,18 @@ export class RestaurantsService {
       });
 
       const aiResponse = await firstValueFrom(
-        this.httpService.post(`${this.aiBaseUrl}/predict-food`, formData, {
-          headers: {
-            ...formData.getHeaders(),
-            'X-Internal-AI-Key': this.internalAiKey,
+        this.httpService.post<AiPredictFoodResponse | null>(
+          `${this.aiBaseUrl}/predict-food`,
+          formData,
+          {
+            headers: {
+              ...formData.getHeaders(),
+              'X-Internal-AI-Key': this.internalAiKey,
+            },
+            timeout: AI_TIMEOUT_MS.predictFood,
+            maxBodyLength: MAX_FOOD_IMAGE_BYTES * 2,
           },
-          timeout: AI_TIMEOUT_MS.predictFood,
-          maxBodyLength: MAX_FOOD_IMAGE_BYTES * 2,
-        }),
+        ),
       );
       aiData = aiResponse.data ?? {};
     } catch (error: unknown) {
@@ -781,7 +787,10 @@ export class RestaurantsService {
       });
     }
 
-    const foodName: string | undefined = aiData.food_name || undefined;
+    const foodName =
+      typeof aiData.food_name === 'string' && aiData.food_name.trim() !== ''
+        ? aiData.food_name
+        : undefined;
     const confidence =
       typeof aiData.confidence === 'number' ? aiData.confidence : null;
 
@@ -792,7 +801,10 @@ export class RestaurantsService {
         detectedFood: null,
         confidence,
         isConfident: false,
-        message: aiData.message || 'Không nhận diện được món ăn',
+        message:
+          typeof aiData.message === 'string' && aiData.message
+            ? aiData.message
+            : 'Không nhận diện được món ăn',
       };
     }
 
@@ -891,16 +903,20 @@ export class RestaurantsService {
   private async fetchAiWeather(
     coords: { lat: number; lon: number } | null,
     timeout: number,
-  ): Promise<any> {
+  ): Promise<AiWeatherResponse | null> {
     const payload: Record<string, unknown> = {};
     if (coords) {
       payload.user_gps = [coords.lat, coords.lon];
     }
     const aiResponse = await firstValueFrom(
-      this.httpService.post(`${this.aiBaseUrl}/weather-recommend`, payload, {
-        headers: { 'X-Internal-AI-Key': this.internalAiKey },
-        timeout,
-      }),
+      this.httpService.post<AiWeatherResponse | null>(
+        `${this.aiBaseUrl}/weather-recommend`,
+        payload,
+        {
+          headers: { 'X-Internal-AI-Key': this.internalAiKey },
+          timeout,
+        },
+      ),
     );
     return aiResponse.data;
   }
@@ -918,7 +934,7 @@ export class RestaurantsService {
       }
     }
 
-    let aiData: any;
+    let aiData: AiWeatherResponse | null;
     try {
       aiData = await this.fetchAiWeather(coords, AI_TIMEOUT_MS.weather);
     } catch (error: unknown) {
@@ -939,7 +955,9 @@ export class RestaurantsService {
     }
 
     const scores = Array.isArray(aiData.scores) ? aiData.scores : [];
-    const recommendedIds = scores.map((item: any) => item.id);
+    const recommendedIds = scores
+      .map((item) => (item?.id !== undefined ? String(item.id) : ''))
+      .filter((id) => id !== '');
 
     let restaurants: any[] = [];
     if (recommendedIds.length > 0) {
@@ -1992,7 +2010,6 @@ export class RestaurantsService {
         }
       }
 
-      const aiBaseUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
       const payload: any = { message };
       if (userLat && userLon) {
         const lat = parseFloat(userLat);

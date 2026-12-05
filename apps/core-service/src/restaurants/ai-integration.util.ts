@@ -18,6 +18,25 @@ export const AI_TIMEOUT_MS = {
   predictFood: 20000,
 } as const;
 
+/** Response của AI `POST /predict-food` (các trường Core đọc tới). */
+export interface AiPredictFoodResponse {
+  food_name?: string | null;
+  confidence?: number | null;
+  is_confident?: boolean;
+  nutrition?: Record<string, unknown> | null;
+  message?: string;
+}
+
+/** Response của AI `POST /weather-recommend` (các trường Core đọc tới). */
+export interface AiWeatherResponse {
+  weather?: {
+    temperature?: number;
+    weather_type?: string;
+    [key: string]: unknown;
+  } | null;
+  scores?: Array<{ id?: string | number } | null>;
+}
+
 export const MAX_FOOD_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB, dưới client_max_body_size 10M
 
 const ALLOWED_FOOD_IMAGE_MIME = new Set([
