@@ -5,7 +5,7 @@ import { Restaurant } from './schemas/restaurant.schema';
 import { MenuItem } from './schemas/menu-item.schema';
 import { HttpService } from '@nestjs/axios';
 import { of } from 'rxjs';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 
 describe('RestaurantsService', () => {
   let service: RestaurantsService;
@@ -116,6 +116,7 @@ describe('RestaurantsService', () => {
       const mockFile = {
         buffer: Buffer.from('fake-image'),
         originalname: 'pho.jpg',
+        mimetype: 'image/jpeg',
       } as Express.Multer.File;
 
       // Mock AI response
@@ -149,9 +150,10 @@ describe('RestaurantsService', () => {
       expect(result.detectedFood).toBe('Pho');
     });
 
-    it('should return error message if processing fails', async () => {
-      const result = await service.searchByImage(null as any);
-      expect(result.message).toContain('Lỗi');
+    it('should reject a request without an image with 400 instead of a 2xx error body', async () => {
+      await expect(service.searchByImage(null as any)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
     });
   });
 

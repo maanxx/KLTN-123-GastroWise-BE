@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Logger,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
@@ -20,6 +21,15 @@ import { Model, Types } from 'mongoose';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import FormData from 'form-data';
+import {
+  AI_TIMEOUT_MS,
+  AiPredictFoodResponse,
+  AiWeatherResponse,
+  MAX_FOOD_IMAGE_BYTES,
+  describeAiError,
+  isAllowedFoodImageMime,
+  toAiClientException,
+} from './ai-integration.util';
 import { TasteDnaService } from '../taste-dna/taste-dna.service';
 import { InteractionsService } from '../interactions/interactions.service';
 import {
@@ -737,71 +747,98 @@ export class RestaurantsService {
 
   // [MỚI] HÀM XỬ LÝ SEARCH ẢNH
   async searchByImage(file: Express.Multer.File) {
-    try {
-      if (!file) throw new Error('Không có file được tải lên');
-
-      const aiUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
-
-      console.log('------------------------------------------------');
-      console.log('📸 ĐANG GỌI AI SERVICE...');
-      console.log('🔗 URL được dùng:', aiUrl);
-      console.log(
-        '❓ Có phải localhost không?:',
-        aiUrl.includes('127.0.0.1') ? 'CÓ (LỖI)' : 'KHÔNG (OK)',
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Vui lòng tải lên một ảnh món ăn');
+    }
+    if (!isAllowedFoodImageMime(file.mimetype)) {
+      throw new BadRequestException(
+        'Định dạng ảnh không được hỗ trợ (chỉ nhận JPEG, PNG, WEBP)',
       );
-      console.log('------------------------------------------------');
+    }
 
+    let aiData: AiPredictFoodResponse;
+    try {
       const formData = new FormData();
-      formData.append('file', Buffer.from(file.buffer), file.originalname);
+      formData.append('file', Buffer.from(file.buffer), {
+        filename: file.originalname || 'upload.jpg',
+        contentType: file.mimetype,
+      });
 
       const aiResponse = await firstValueFrom(
-        this.httpService.post(`${aiUrl}/predict-food`, formData, {
-          headers: {
-            ...formData.getHeaders(),
-            'X-Internal-AI-Key': this.internalAiKey,
+        this.httpService.post<AiPredictFoodResponse | null>(
+          `${this.aiBaseUrl}/predict-food`,
+          formData,
+          {
+            headers: {
+              ...formData.getHeaders(),
+              'X-Internal-AI-Key': this.internalAiKey,
+            },
+            timeout: AI_TIMEOUT_MS.predictFood,
+            maxBodyLength: MAX_FOOD_IMAGE_BYTES * 2,
           },
-        }),
+        ),
       );
-
-      const foodName = aiResponse.data.food_name;
-      console.log('AI Detected:', foodName);
-
-      if (!foodName) {
-        return { data: [], message: 'Không nhận diện được món ăn' };
-      }
-
-      const result = await this.findAll(
-        1, // page
-        50, // limit: Lấy 50 để lọc
-        'diemTrungBinh', // sortBy
-        'desc', // order
-        'all', // rating
-        'false', // openNow
-        '',
-        '', // lat, lon (Tạm để trống, có thể update nếu cần GPS)
-        foodName, // search query (Tên món AI đoán)
-      );
-
-      let topRestaurants = result.data || [];
-      topRestaurants.sort(
-        (a: any, b: any) => (b.diemTrungBinh || 0) - (a.diemTrungBinh || 0),
-      );
-      topRestaurants = topRestaurants.slice(0, 5);
-
-      const touristInfo = this.getSimilarDishesAndTouristInfo(foodName);
-
-      return {
-        data: topRestaurants,
-        detectedFood: foodName,
-        englishName: touristInfo.englishName,
-        similarDishes: touristInfo.similarDishes,
-        touristGuide: touristInfo.touristGuide,
-        total: topRestaurants.length,
-      };
-    } catch (error: any) {
-      console.error('Lỗi search by image:', error.message);
-      return { data: [], message: 'Lỗi xử lý hình ảnh' };
+      aiData = aiResponse.data ?? {};
+    } catch (error: unknown) {
+      this.logger.error(`AI predict-food thất bại: ${describeAiError(error)}`);
+      throw toAiClientException(error, {
+        invalidInput: 'Ảnh không hợp lệ hoặc không đọc được',
+        unavailable: 'Dịch vụ nhận diện món ăn tạm thời không khả dụng',
+      });
     }
+
+    const foodName =
+      typeof aiData.food_name === 'string' && aiData.food_name.trim() !== ''
+        ? aiData.food_name
+        : undefined;
+    const confidence =
+      typeof aiData.confidence === 'number' ? aiData.confidence : null;
+
+    if (!foodName) {
+      return {
+        data: [],
+        total: 0,
+        detectedFood: null,
+        confidence,
+        isConfident: false,
+        message:
+          typeof aiData.message === 'string' && aiData.message
+            ? aiData.message
+            : 'Không nhận diện được món ăn',
+      };
+    }
+
+    const result = await this.findAll(
+      1, // page
+      50, // limit: Lấy 50 để lọc
+      'diemTrungBinh', // sortBy
+      'desc', // order
+      'all', // rating
+      'false', // openNow
+      '',
+      '', // lat, lon (Tạm để trống, có thể update nếu cần GPS)
+      foodName, // search query (Tên món AI đoán)
+    );
+
+    let topRestaurants = result.data || [];
+    topRestaurants.sort(
+      (a: any, b: any) => (b.diemTrungBinh || 0) - (a.diemTrungBinh || 0),
+    );
+    topRestaurants = topRestaurants.slice(0, 5);
+
+    const touristInfo = this.getSimilarDishesAndTouristInfo(foodName);
+
+    return {
+      data: topRestaurants,
+      detectedFood: foodName,
+      confidence,
+      isConfident: aiData.is_confident !== false,
+      nutrition: aiData.nutrition ?? null,
+      englishName: touristInfo.englishName,
+      similarDishes: touristInfo.similarDishes,
+      touristGuide: touristInfo.touristGuide,
+      total: topRestaurants.length,
+    };
   }
 
   private getSimilarDishesAndTouristInfo(foodName: string) {
@@ -863,63 +900,85 @@ export class RestaurantsService {
   }
 
   // [MỚI] GỢI Ý MÓN ĂN THEO THỜI TIẾT REALTIME + GPS
-  async getWeatherRecommendation(userLat?: string, userLon?: string) {
-    try {
-      const aiUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
-      const payload: any = {};
-      if (userLat && userLon) {
-        payload.user_gps = [parseFloat(userLat), parseFloat(userLon)];
-      }
-
-      const headers: Record<string, string> = {
-        'X-Internal-AI-Key': this.internalAiKey,
-      };
-      const aiResponse = await firstValueFrom(
-        this.httpService.post(`${aiUrl}/weather-recommend`, payload, {
-          headers,
-        }),
-      );
-
-      const weatherData = aiResponse.data.weather;
-      const scores = aiResponse.data.scores || [];
-      const recommendedIds = scores.map((item: any) => item.id);
-
-      let restaurants: any[] = [];
-      if (recommendedIds.length > 0) {
-        const found = await this.restaurantModel
-          .find(withPublicVisibility({ _id: { $in: recommendedIds } }))
-          .lean()
-          .exec();
-
-        const idMap = new Map(found.map((r: any) => [r._id.toString(), r]));
-        restaurants = recommendedIds
-          .map((id: string) => idMap.get(id))
-          .filter(Boolean)
-          .slice(0, 10)
-          .map((res: any) => this.mapRestaurantToDTO(res));
-      }
-
-      return {
-        weather: weatherData,
-        data: restaurants,
-        total: restaurants.length,
-      };
-    } catch (error: any) {
-      console.error('Lỗi weather recommendation AI:', error.message);
-      return {
-        weather: {
-          temperature: 28,
-          condition_text: 'Trời nắng mát',
-          condition_code: 0,
-          banner_title: '🌤️ Món ngon dành riêng cho bạn hôm nay!',
-          banner_desc:
-            'Khám phá các địa điểm ẩm thực nổi tiếng được đánh giá cao nhất.',
-          weather_type: 'cool',
-        },
-        data: [],
-        total: 0,
-      };
+  private async fetchAiWeather(
+    coords: { lat: number; lon: number } | null,
+    timeout: number,
+  ): Promise<AiWeatherResponse | null> {
+    const payload: Record<string, unknown> = {};
+    if (coords) {
+      payload.user_gps = [coords.lat, coords.lon];
     }
+    const aiResponse = await firstValueFrom(
+      this.httpService.post<AiWeatherResponse | null>(
+        `${this.aiBaseUrl}/weather-recommend`,
+        payload,
+        {
+          headers: { 'X-Internal-AI-Key': this.internalAiKey },
+          timeout,
+        },
+      ),
+    );
+    return aiResponse.data;
+  }
+
+  async getWeatherRecommendation(userLat?: string, userLon?: string) {
+    const hasLat = userLat !== undefined && String(userLat).trim() !== '';
+    const hasLon = userLon !== undefined && String(userLon).trim() !== '';
+    let coords: { lat: number; lon: number } | null = null;
+    if (hasLat || hasLon) {
+      coords = parseValidCoordinatePair(userLat, userLon);
+      if (!coords) {
+        throw new BadRequestException(
+          'Tọa độ không hợp lệ: cần cả lat (-90..90) và lon (-180..180)',
+        );
+      }
+    }
+
+    let aiData: AiWeatherResponse | null;
+    try {
+      aiData = await this.fetchAiWeather(coords, AI_TIMEOUT_MS.weather);
+    } catch (error: unknown) {
+      this.logger.error(
+        `AI weather-recommend thất bại: ${describeAiError(error)}`,
+      );
+      throw toAiClientException(error, {
+        invalidInput: 'Tham số gợi ý theo thời tiết không hợp lệ',
+        unavailable: 'Dịch vụ gợi ý theo thời tiết tạm thời không khả dụng',
+      });
+    }
+
+    if (!aiData?.weather) {
+      this.logger.error('AI weather-recommend trả về thiếu trường weather');
+      throw new ServiceUnavailableException(
+        'Dịch vụ gợi ý theo thời tiết tạm thời không khả dụng',
+      );
+    }
+
+    const scores = Array.isArray(aiData.scores) ? aiData.scores : [];
+    const recommendedIds = scores
+      .map((item) => (item?.id !== undefined ? String(item.id) : ''))
+      .filter((id) => id !== '');
+
+    let restaurants: any[] = [];
+    if (recommendedIds.length > 0) {
+      const found = await this.restaurantModel
+        .find(withPublicVisibility({ _id: { $in: recommendedIds } }))
+        .lean()
+        .exec();
+
+      const idMap = new Map(found.map((r: any) => [r._id.toString(), r]));
+      restaurants = recommendedIds
+        .map((id: string) => idMap.get(id))
+        .filter(Boolean)
+        .slice(0, 10)
+        .map((res: any) => this.mapRestaurantToDTO(res));
+    }
+
+    return {
+      weather: aiData.weather,
+      data: restaurants,
+      total: restaurants.length,
+    };
   }
 
   /**
@@ -959,23 +1018,39 @@ export class RestaurantsService {
         }
       }
 
-      // 2. Lấy thông tin thời tiết để kết hợp ngữ cảnh
-      const weatherRec = await this.getWeatherRecommendation(
-        userLat ? String(userLat) : undefined,
-        userLon ? String(userLon) : undefined,
-      );
-      const weatherType = weatherRec?.weather?.weather_type || 'cool';
-      const temperature = weatherRec?.weather?.temperature || 28;
+      // 2. Ngữ cảnh thời tiết là tín hiệu phụ: lỗi thì bỏ qua, không dùng giá trị giả định
+      const weatherCoords = parseValidCoordinatePair(userLat, userLon);
+      let weatherType: string | undefined;
+      let temperature: number | undefined;
+      try {
+        const weatherData = await this.fetchAiWeather(
+          weatherCoords,
+          AI_TIMEOUT_MS.weatherContext,
+        );
+        if (typeof weatherData?.weather?.weather_type === 'string') {
+          weatherType = weatherData.weather.weather_type;
+        }
+        if (typeof weatherData?.weather?.temperature === 'number') {
+          temperature = weatherData.weather.temperature;
+        }
+      } catch (error: unknown) {
+        this.logger.warn(
+          `Bỏ qua ngữ cảnh thời tiết cho gợi ý cá nhân hóa: ${describeAiError(error)}`,
+        );
+      }
 
       // 3. Chuẩn bị payload gửi sang FastAPI Hybrid Engine
-      const aiBaseUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
       const payload: any = {
         user_id: userId || '',
         limit: Number(limit) || 10,
-        weather_type: weatherType,
-        temperature: Number(temperature),
         dietary_exclusions: dietaryExclusions,
       };
+      if (weatherType) {
+        payload.weather_type = weatherType;
+      }
+      if (temperature !== undefined) {
+        payload.temperature = temperature;
+      }
 
       if (userLat !== undefined && userLon !== undefined) {
         const latNum = Number(userLat);
@@ -1063,6 +1138,7 @@ export class RestaurantsService {
     limit: number = 10,
   ) {
     let fallbackList: any[] = [];
+    let fallbackSource: 'nearby' | 'top_rated' = 'top_rated';
     if (userLat && userLon) {
       try {
         fallbackList = await this.findNearby(
@@ -1088,21 +1164,31 @@ export class RestaurantsService {
         .lean()
         .exec();
       fallbackList = topRated.map((r: any) => this.mapRestaurantToDTO(r));
+    } else {
+      fallbackSource = 'nearby';
     }
 
-    const enriched = fallbackList.map((r: any) => ({
-      ...r,
-      aiScore: 0.85,
-      tasteScore: 0.8,
-      explanation:
-        '⭐ Địa điểm ẩm thực nổi tiếng được yêu thích trên GastroWise',
-      matchReasons: ['⭐ Đánh giá cao', '🌟 Quán nổi bật'],
-    }));
+    // Không gán aiScore/tasteScore giả: danh sách này không do AI chấm điểm.
+    const enriched = fallbackList.map((r: any) =>
+      fallbackSource === 'nearby'
+        ? {
+            ...r,
+            explanation: '📍 Quán gần bạn trên GastroWise',
+            matchReasons: ['📍 Gần bạn'],
+          }
+        : {
+            ...r,
+            explanation: '⭐ Quán được đánh giá cao trên GastroWise',
+            matchReasons: ['⭐ Đánh giá cao'],
+          },
+    );
 
     return {
       success: true,
       total: enriched.length,
       isColdStart: true,
+      degraded: true,
+      fallbackSource,
       data: enriched,
     };
   }
@@ -1924,7 +2010,6 @@ export class RestaurantsService {
         }
       }
 
-      const aiBaseUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
       const payload: any = { message };
       if (userLat && userLon) {
         const lat = parseFloat(userLat);
@@ -1959,16 +2044,18 @@ export class RestaurantsService {
           .exec();
         const docMap = new Map(docs.map((d: any) => [d._id.toString(), d]));
 
-        hydratedResults = copilotData.results.map((r: any) => {
-          const doc: any = docMap.get(r.id);
-          if (doc) {
+        // Chỉ trả quán công khai: kết quả AI không khớp quán hiển thị được thì bỏ,
+        // không trả nguyên bản ghi thô của AI (có thể là quán chờ duyệt/đã đóng).
+        hydratedResults = copilotData.results
+          .map((r: any) => {
+            const doc: any = docMap.get(String(r.id));
+            if (!doc) return null;
             const dto: any = this.mapRestaurantToDTO(doc);
             dto.explanation = r.explanation;
             dto.distance = r.distance_km;
             return dto;
-          }
-          return r;
-        });
+          })
+          .filter(Boolean);
       }
 
       return {
@@ -1979,9 +2066,9 @@ export class RestaurantsService {
         data: hydratedResults,
         results: hydratedResults,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.warn(
-        `Lỗi AI Copilot NLU, chuyển sang fallback regex search: ${error.message}`,
+        `Lỗi AI Copilot NLU, chuyển sang fallback tìm theo từ khóa: ${describeAiError(error)}`,
       );
       const result = await this.findAll(
         1,
@@ -2022,6 +2109,7 @@ export class RestaurantsService {
         },
         data: topRestaurants,
         results: topRestaurants,
+        degraded: true,
       };
     }
   }
