@@ -35,6 +35,10 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { parseValidCoordinatePair } from '@shared/utils/geo.utils';
+import {
+  MAX_FOOD_IMAGE_BYTES,
+  isAllowedFoodImageMime,
+} from './ai-integration.util';
 
 @Controller('restaurants')
 export class RestaurantsController {
@@ -100,7 +104,22 @@ export class RestaurantsController {
 
   // API Tìm kiếm bằng hình ảnh (Công khai cho người dùng khám phá)
   @Post('search-by-image')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_FOOD_IMAGE_BYTES, files: 1 },
+      fileFilter: (_req, file, callback) => {
+        if (!isAllowedFoodImageMime(file.mimetype)) {
+          return callback(
+            new BadRequestException(
+              'Định dạng ảnh không được hỗ trợ (chỉ nhận JPEG, PNG, WEBP)',
+            ),
+            false,
+          );
+        }
+        callback(null, true);
+      },
+    }),
+  )
   async searchByImage(@UploadedFile() file: Express.Multer.File) {
     return this.restaurantsService.searchByImage(file);
   }
