@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -14,6 +15,7 @@ import { MenuItem, MenuItemDocument } from './schemas/menu-item.schema';
 import { Review, ReviewDocument } from '../reviews/schemas/review.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { FavoriteCollection } from '../favorites/schemas/favorite-collection.schema';
+import { AuditLog } from '../users/schemas/audit-log.schema';
 import { Model, Types } from 'mongoose';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
@@ -33,10 +35,23 @@ import {
   parseRestaurantPriceVnd,
 } from '@shared/utils/restaurant-normalizer.util';
 import {
+  buildDataQualityReport,
+  buildRecordReviewDecisions,
+  DUPLICATE_LOOKUP_PROJECTION,
   evaluateRestaurantDataQuality,
+  ExistingRestaurantSnapshot,
+  fetchTargetedMatchingRestaurants,
   IngestionValidationError,
+  NormalizedRestaurantCandidate,
+  SUSPECTED_DUPLICATE_RADIUS_METERS,
 } from '@shared/ingestion';
 import { ValidateRestaurantDataQualityDto } from './dto/validate-restaurant-data-quality.dto';
+import {
+  isPrivilegedRestaurantViewer,
+  isUnverifiedRestaurant,
+  publicVisibilityFilter,
+  withPublicVisibility,
+} from './restaurant-visibility';
 import { QueryDishesDto } from './dto/query-dishes.dto';
 import {
   MAX_RECOMMENDATION_BUDGET_VND,
@@ -59,6 +74,21 @@ export interface RestaurantListExtraFilters {
   minRating?: number;
   status?: 'open' | 'closed' | 'pending' | 'all';
 }
+
+export const OWNER_SUBMISSION_REVIEW_REASON = 'OWNER_SUBMISSION_PENDING_REVIEW';
+export const ADMIN_REJECTED_REASON = 'REJECTED_BY_ADMIN';
+export const RESTAURANT_REVIEW_AUDIT_ACTIONS = {
+  approve: 'RESTAURANT_REVIEW_APPROVE',
+  reject: 'RESTAURANT_REVIEW_REJECT',
+} as const;
+const REVIEW_QUEUE_FILTER = {
+  $or: [{ requiresManualReview: true }, { status: 'pending' }],
+};
+const REVIEW_QUEUE_PROJECTION =
+  '_id tenQuan diaChi giaCa gioMoCua contactPhone avatarUrl tags status requiresManualReview quarantineReason reviewStatus externalSource externalSourceId ingestionBatchId ownerId lat lon location createdAt updatedAt';
+const DUPLICATE_LOOKUP_CHUNK_SIZE = 50;
+const DUPLICATE_LOOKUP_DOCS_PER_CANDIDATE = 20;
+const EARTH_RADIUS_METERS_FOR_SPHERE = 6378100;
 
 const MAX_PAGE_LIMIT = 100;
 const MAX_PAGE_NUMBER = 1000;
@@ -100,6 +130,9 @@ export class RestaurantsService {
     @Optional()
     @InjectModel(FavoriteCollection.name)
     private readonly favoriteCollectionModel?: Model<FavoriteCollection>,
+    @Optional()
+    @InjectModel(AuditLog.name)
+    private readonly auditLogModel?: Model<AuditLog>,
   ) {
     this.aiBaseUrl = process.env.AI_SERVICE_URL || 'http://127.0.0.1:5000';
     const key = process.env.INTERNAL_AI_KEY;
@@ -553,6 +586,10 @@ export class RestaurantsService {
       restaurantData.ownerId = new Types.ObjectId(actorId);
       delete restaurantData.isVerified;
       delete restaurantData.isFeatured;
+      // [M13.3] Owner submissions are unverified until an admin approves them.
+      restaurantData.status = 'pending';
+      restaurantData.requiresManualReview = true;
+      restaurantData.quarantineReason = OWNER_SUBMISSION_REVIEW_REASON;
     }
 
     const hasLat =
@@ -619,7 +656,7 @@ export class RestaurantsService {
 
     const radiusMeters = Math.max(1, Number(radiusKm) || 5) * 1000;
     const matchStage: any = {
-      status: { $ne: 'closed' },
+      ...publicVisibilityFilter(),
       'location.type': 'Point',
       'location.coordinates.0': { $type: 'number', $gte: -180, $lte: 180 },
       'location.coordinates.1': { $type: 'number', $gte: -90, $lte: 90 },
@@ -850,7 +887,7 @@ export class RestaurantsService {
       let restaurants: any[] = [];
       if (recommendedIds.length > 0) {
         const found = await this.restaurantModel
-          .find({ _id: { $in: recommendedIds } })
+          .find(withPublicVisibility({ _id: { $in: recommendedIds } }))
           .lean()
           .exec();
 
@@ -972,7 +1009,7 @@ export class RestaurantsService {
 
       if (recommendedIds.length > 0) {
         const found = await this.restaurantModel
-          .find({ _id: { $in: recommendedIds } })
+          .find(withPublicVisibility({ _id: { $in: recommendedIds } }))
           .lean()
           .exec();
 
@@ -1045,7 +1082,7 @@ export class RestaurantsService {
 
     if (!fallbackList || fallbackList.length === 0) {
       const topRated = await this.restaurantModel
-        .find({})
+        .find(publicVisibilityFilter())
         .sort({ diemTrungBinh: -1, reviewsCount: -1 })
         .limit(limit)
         .lean()
@@ -1222,6 +1259,10 @@ export class RestaurantsService {
       status: r.status || 'open',
       isVerified: Boolean(r.isVerified),
       isFeatured: Boolean(r.isFeatured),
+      // [M13.3] Review state, emitted only when set (never true in public lists).
+      ...(r.requiresManualReview === true ? { requiresManualReview: true } : {}),
+      ...(r.quarantineReason ? { quarantineReason: r.quarantineReason } : {}),
+      ...(r.reviewStatus ? { reviewStatus: r.reviewStatus } : {}),
     };
   }
 
@@ -1238,6 +1279,7 @@ export class RestaurantsService {
     city: string = '',
     tags: string = '',
     extraFilters: RestaurantListExtraFilters = {},
+    viewer?: { userId?: string; role?: string },
   ): Promise<any> {
     const pageNum = Math.max(
       1,
@@ -1279,9 +1321,14 @@ export class RestaurantsService {
     sortOptions[sortField] = sortDirection;
 
     // 2. Setup Filter
+    // [M13.3] Only admins may list closed, pending or under-review restaurants.
     const andConditions: Array<Record<string, unknown>> = [];
-    if (extraFilters.status && extraFilters.status !== 'all') {
-      andConditions.push({ status: extraFilters.status });
+    if (isPrivilegedRestaurantViewer(viewer?.role) && extraFilters.status) {
+      if (extraFilters.status !== 'all') {
+        andConditions.push({ status: extraFilters.status });
+      }
+    } else {
+      andConditions.push(publicVisibilityFilter());
     }
 
     if (city) {
@@ -1637,7 +1684,10 @@ export class RestaurantsService {
     };
   }
 
-  async findOne(idOrSlug: string): Promise<RestaurantDocument> {
+  async findOne(
+    idOrSlug: string,
+    viewer?: { userId?: string; role?: string },
+  ): Promise<RestaurantDocument> {
     if (!idOrSlug || !/^[a-zA-Z0-9_-]{1,128}$/.test(idOrSlug)) {
       throw new BadRequestException(
         `Invalid restaurant ID or slug "${idOrSlug}".`,
@@ -1664,11 +1714,31 @@ export class RestaurantsService {
         })
         .exec();
     }
-    if (!restaurant)
+    if (!restaurant || !this.canViewRestaurant(restaurant, viewer))
       throw new NotFoundException(
         `Restaurant with ID or slug "${idOrSlug}" not found`,
       );
     return this.mapRestaurantToDTO(restaurant) as any;
+  }
+
+  /**
+   * [M13.3] Pending, under-review and rejected restaurants are visible only to
+   * admins and to the restaurant's own owner; everyone else gets a 404.
+   */
+  private canViewRestaurant(
+    restaurant: unknown,
+    viewer?: { userId?: string; role?: string },
+  ): boolean {
+    if (!isUnverifiedRestaurant(restaurant)) {
+      return true;
+    }
+    if (isPrivilegedRestaurantViewer(viewer?.role)) {
+      return true;
+    }
+    const ownerId = (restaurant as { ownerId?: unknown })?.ownerId;
+    const viewerId =
+      typeof viewer?.userId === 'string' ? viewer.userId.trim() : '';
+    return Boolean(ownerId && viewerId && String(ownerId) === viewerId);
   }
 
   async update(
@@ -1695,6 +1765,16 @@ export class RestaurantsService {
       delete dto.isVerified;
       delete dto.isFeatured;
       delete dto.ownerId;
+      // [M13.3] Owners cannot publish a restaurant that awaits or failed review.
+      if (
+        dto.status !== undefined &&
+        dto.status !== existingForCheck?.status &&
+        isUnverifiedRestaurant(existingForCheck)
+      ) {
+        throw new ForbiddenException(
+          'This restaurant is awaiting admin review; its status can only be changed by an admin.',
+        );
+      }
     }
 
     // Đồng bộ & validate GeoJSON Point location khi lat/lon hoặc location được cập nhật
@@ -1874,7 +1954,7 @@ export class RestaurantsService {
       if (copilotData.results && copilotData.results.length > 0) {
         const candidateIds = copilotData.results.map((r: any) => r.id);
         const docs = await this.restaurantModel
-          .find({ _id: { $in: candidateIds } })
+          .find(withPublicVisibility({ _id: { $in: candidateIds } }))
           .lean()
           .exec();
         const docMap = new Map(docs.map((d: any) => [d._id.toString(), d]));
@@ -2157,6 +2237,8 @@ export class RestaurantsService {
     // 2. Build DB-level restaurant candidate query BEFORE applying the bounded candidate limit
     const restaurantAndClauses: Array<Record<string, unknown>> = [
       { status: 'open' },
+      { requiresManualReview: { $ne: true } },
+      { reviewStatus: { $ne: 'rejected' } },
     ];
 
     if (userPoint) {
@@ -2332,9 +2414,11 @@ export class RestaurantsService {
   }
 
   /**
-   * [M10.3] Dry-run restaurant data quality validation & normalization preview (no DB writes).
+   * [M10.3 / M13.3] Dry-run data-quality preview. Never writes to the database.
+   * M13.3 adds read-only duplicate lookups against existing restaurants and a
+   * per-record decision (valid / review_required / rejected).
    */
-  validateDataQuality(dto: ValidateRestaurantDataQualityDto) {
+  async validateDataQuality(dto: ValidateRestaurantDataQualityDto) {
     const hasRawContent = dto.rawContent !== undefined;
     const hasRecords = dto.records !== undefined;
     if (!hasRawContent && !hasRecords) {
@@ -2358,17 +2442,45 @@ export class RestaurantsService {
         maxRejectedSample: dto.maxRejectedSample,
       });
 
+      const lookup = await this.loadDuplicateLookupDocs(
+        evaluated.validatedCandidates,
+      );
+      const review = buildRecordReviewDecisions({
+        evaluation: evaluated,
+        existingDocs: lookup.docs,
+      });
+      const dataQualitySummary = buildDataQualityReport({
+        totalInputRecords: evaluated.report.totalInputRecords,
+        validRecords: evaluated.report.validRecords,
+        rejectedRecords: evaluated.report.rejectedRecords,
+        errors: evaluated.errors,
+        warnings: evaluated.warnings,
+        infos: evaluated.infos,
+        duplicateCandidates: [
+          ...evaluated.duplicateCandidates,
+          ...review.duplicateEntries,
+        ],
+        rejectedSample: evaluated.rejectedRecords,
+      });
+
       return {
         batchId: evaluated.batchId,
         source: evaluated.source,
         dryRun: true,
-        validationStatus: evaluated.report.overallQualityStatus,
+        validationStatus: dataQualitySummary.overallQualityStatus,
         validatedRestaurants: evaluated.validatedCandidates,
         rejectedRecords: evaluated.rejectedRecords,
         fieldErrors: evaluated.errors,
         warnings: evaluated.warnings,
         infos: evaluated.infos,
-        dataQualitySummary: evaluated.report,
+        dataQualitySummary,
+        decisionSummary: review.summary,
+        recordDecisions: review.decisions,
+        duplicateLookup: {
+          existingRestaurantsCompared: lookup.docs.length,
+          nearbyRadiusMeters: SUSPECTED_DUPLICATE_RADIUS_METERS,
+          truncated: lookup.truncated,
+        },
       };
     } catch (err) {
       if (err instanceof IngestionValidationError) {
@@ -2376,5 +2488,228 @@ export class RestaurantsService {
       }
       throw err;
     }
+  }
+
+  /**
+   * Read-only lookups for the preview: exact keys (same query the import
+   * pipeline uses), restaurants within the near-duplicate radius, and
+   * restaurants sharing a phone number.
+   */
+  private async loadDuplicateLookupDocs(
+    candidates: readonly NormalizedRestaurantCandidate[],
+  ): Promise<{ docs: ExistingRestaurantSnapshot[]; truncated: boolean }> {
+    if (candidates.length === 0) {
+      return { docs: [], truncated: false };
+    }
+    const collection = (this.restaurantModel as any).collection;
+    const byId = new Map<string, ExistingRestaurantSnapshot>();
+    const exact = await fetchTargetedMatchingRestaurants(collection, candidates);
+    for (const doc of exact) {
+      byId.set(String(doc._id), doc as ExistingRestaurantSnapshot);
+    }
+
+    let truncated = false;
+    const radiusRadians =
+      SUSPECTED_DUPLICATE_RADIUS_METERS / EARTH_RADIUS_METERS_FOR_SPHERE;
+    for (let i = 0; i < candidates.length; i += DUPLICATE_LOOKUP_CHUNK_SIZE) {
+      const chunk = candidates.slice(i, i + DUPLICATE_LOOKUP_CHUNK_SIZE);
+      const orClauses: Array<Record<string, unknown>> = [];
+      for (const cand of chunk) {
+        if (cand.location) {
+          orClauses.push({
+            location: {
+              $geoWithin: {
+                $centerSphere: [cand.location.coordinates, radiusRadians],
+              },
+            },
+          });
+        }
+      }
+      const phones = Array.from(
+        new Set(chunk.map((c) => c.contactPhone).filter(Boolean)),
+      );
+      if (phones.length > 0) {
+        orClauses.push({ contactPhone: { $in: phones } });
+      }
+      if (orClauses.length === 0) {
+        continue;
+      }
+      const cap = chunk.length * DUPLICATE_LOOKUP_DOCS_PER_CANDIDATE;
+      const docs: ExistingRestaurantSnapshot[] = await collection
+        .find({ $or: orClauses }, { projection: DUPLICATE_LOOKUP_PROJECTION })
+        .limit(cap + 1)
+        .toArray();
+      if (docs.length > cap) {
+        truncated = true;
+      }
+      for (const doc of docs.slice(0, cap)) {
+        byId.set(String(doc._id), doc);
+      }
+    }
+    return { docs: Array.from(byId.values()), truncated };
+  }
+
+  /**
+   * [M13.3] Restaurants awaiting admin review: quarantined imports and owner
+   * submissions. Returns stored values as-is (no display defaults).
+   */
+  async getReviewQueue(page: number = 1, limit: number = 20) {
+    const pageNum = Math.max(
+      1,
+      Math.min(MAX_PAGE_NUMBER, Math.floor(Number(page) || 1)),
+    );
+    const limitNum = Math.max(
+      1,
+      Math.min(MAX_PAGE_LIMIT, Math.floor(Number(limit) || 20)),
+    );
+    const [total, items] = await Promise.all([
+      this.restaurantModel.countDocuments(REVIEW_QUEUE_FILTER).exec(),
+      this.restaurantModel
+        .find(REVIEW_QUEUE_FILTER)
+        .select(REVIEW_QUEUE_PROJECTION)
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean()
+        .exec(),
+    ]);
+    return {
+      data: items,
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages: Math.ceil(total / limitNum),
+    };
+  }
+
+  /**
+   * [M13.3] Approve or reject a restaurant. The audit entry is written first;
+   * if it cannot be stored the decision is refused, so no review goes
+   * unrecorded.
+   */
+  async reviewRestaurant(
+    id: string,
+    decision: 'approve' | 'reject',
+    note: string | undefined,
+    actor: { userId?: string; role?: string },
+  ) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException(`ID nhà hàng "${id}" không hợp lệ.`);
+    }
+    if (!isPrivilegedRestaurantViewer(actor?.role)) {
+      throw new ForbiddenException('Only admins can review restaurants.');
+    }
+    const actorId = typeof actor.userId === 'string' ? actor.userId.trim() : '';
+    if (!actorId || !Types.ObjectId.isValid(actorId)) {
+      throw new ForbiddenException('A valid admin identity is required.');
+    }
+    const trimmedNote = typeof note === 'string' ? note.trim() : '';
+    if (decision === 'reject' && !trimmedNote) {
+      throw new BadRequestException('A note is required when rejecting.');
+    }
+    if (!this.auditLogModel) {
+      throw new ConflictException(
+        'Review history storage is unavailable; decision not applied.',
+      );
+    }
+
+    const existing: any = await this.restaurantModel.findById(id).lean().exec();
+    if (!existing) {
+      throw new NotFoundException(`Không tìm thấy nhà hàng với ID "${id}"`);
+    }
+    if (decision === 'approve' && !isUnverifiedRestaurant(existing)) {
+      throw new ConflictException('This restaurant is not awaiting review.');
+    }
+    if (decision === 'reject' && existing.reviewStatus === 'rejected') {
+      throw new ConflictException('This restaurant is already rejected.');
+    }
+
+    const now = new Date();
+    const nextStatus = decision === 'approve' ? 'open' : 'closed';
+    const auditEntry = await this.auditLogModel.create({
+      adminId: new Types.ObjectId(actorId),
+      action: RESTAURANT_REVIEW_AUDIT_ACTIONS[decision],
+      targetResource: `restaurant:${id}`,
+      details: {
+        restaurantId: id,
+        restaurantName: existing.tenQuan,
+        actorRole: actor.role,
+        previousStatus: existing.status ?? null,
+        previousRequiresManualReview: existing.requiresManualReview === true,
+        previousQuarantineReason: existing.quarantineReason ?? null,
+        previousReviewStatus: existing.reviewStatus ?? null,
+        newStatus: nextStatus,
+        newReviewStatus: decision === 'approve' ? 'approved' : 'rejected',
+        note: trimmedNote || null,
+      },
+      createdAt: now,
+    });
+
+    const reviewFields = {
+      requiresManualReview: false,
+      reviewedAt: now,
+      reviewedBy: new Types.ObjectId(actorId),
+      ...(trimmedNote ? { reviewNote: trimmedNote } : {}),
+    };
+    const update =
+      decision === 'approve'
+        ? {
+            $set: { ...reviewFields, status: 'open', reviewStatus: 'approved' },
+            $unset: { quarantineReason: '' },
+          }
+        : {
+            $set: {
+              ...reviewFields,
+              status: 'closed',
+              reviewStatus: 'rejected',
+              quarantineReason: ADMIN_REJECTED_REASON,
+            },
+          };
+
+    let updated: any;
+    try {
+      updated = await this.restaurantModel
+        .findByIdAndUpdate(id, update, { new: true, runValidators: true })
+        .lean()
+        .exec();
+    } catch (err) {
+      await this.auditLogModel
+        .deleteOne({ _id: (auditEntry as any)._id })
+        .exec()
+        .catch(() => undefined);
+      throw err;
+    }
+    if (!updated) {
+      await this.auditLogModel
+        .deleteOne({ _id: (auditEntry as any)._id })
+        .exec()
+        .catch(() => undefined);
+      throw new NotFoundException(`Không tìm thấy nhà hàng với ID "${id}"`);
+    }
+    return {
+      restaurant: updated,
+      auditLogId: String((auditEntry as any)._id),
+    };
+  }
+
+  /** [M13.3] Review decisions recorded for one restaurant, newest first. */
+  async getReviewHistory(id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException(`ID nhà hàng "${id}" không hợp lệ.`);
+    }
+    if (!this.auditLogModel) {
+      return { data: [] };
+    }
+    const entries = await this.auditLogModel
+      .find({
+        targetResource: `restaurant:${id}`,
+        action: { $in: Object.values(RESTAURANT_REVIEW_AUDIT_ACTIONS) },
+      })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate('adminId', 'fullName username role')
+      .lean()
+      .exec();
+    return { data: entries };
   }
 }

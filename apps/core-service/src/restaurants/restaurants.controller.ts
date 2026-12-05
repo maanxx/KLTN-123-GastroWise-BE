@@ -28,6 +28,9 @@ import { ChatRestaurantDto } from './dto/chat-restaurant.dto';
 import { ValidateRestaurantDataQualityDto } from './dto/validate-restaurant-data-quality.dto';
 import { QueryRestaurantsDto } from './dto/query-restaurants.dto';
 import { QueryDishesDto } from './dto/query-dishes.dto';
+import { ReviewRestaurantDto } from './dto/review-restaurant.dto';
+import { QueryReviewQueueDto } from './dto/query-review-queue.dto';
+import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -133,8 +136,13 @@ export class RestaurantsController {
     );
   }
 
+  /**
+   * Public list. [M13.3] Anonymous and regular users only see open, reviewed
+   * restaurants; a verified admin may pass status=all|open|closed|pending.
+   */
+  @UseGuards(OptionalJwtAuthGuard)
   @Get()
-  findAll(@Query() query: QueryRestaurantsDto) {
+  findAll(@Query() query: QueryRestaurantsDto, @Req() req?: any) {
     return this.restaurantsService.findAll(
       query.page,
       query.limit,
@@ -157,6 +165,7 @@ export class RestaurantsController {
         minRating: query.minRating,
         status: query.status,
       },
+      req?.user ? this.extractActor(req) : undefined,
     );
   }
 
@@ -330,9 +339,55 @@ export class RestaurantsController {
     return this.restaurantsService.validateDataQuality(dto);
   }
 
+  /**
+   * [M13.3] Restaurants awaiting admin review (quarantined imports, owner submissions).
+   * GET /restaurants/admin/review-queue?page=1&limit=20
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get('admin/review-queue')
+  getReviewQueue(@Query() query: QueryReviewQueueDto) {
+    return this.restaurantsService.getReviewQueue(query.page, query.limit);
+  }
+
+  /**
+   * [M13.3] Approve or reject a restaurant awaiting review (admin, super_admin).
+   * PATCH /restaurants/:id/review  { decision: 'approve' | 'reject', note? }
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Patch(':id/review')
+  reviewRestaurant(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: ReviewRestaurantDto,
+  ) {
+    return this.restaurantsService.reviewRestaurant(
+      id,
+      dto.decision,
+      dto.note,
+      this.extractActor(req),
+    );
+  }
+
+  /**
+   * [M13.3] Review decisions recorded for a restaurant.
+   * GET /restaurants/:id/review-history
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Get(':id/review-history')
+  getReviewHistory(@Param('id') id: string) {
+    return this.restaurantsService.getReviewHistory(id);
+  }
+
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.restaurantsService.findOne(id);
+  findOne(@Param('id') id: string, @Req() req?: any) {
+    return this.restaurantsService.findOne(
+      id,
+      req?.user ? this.extractActor(req) : undefined,
+    );
   }
 
   /**

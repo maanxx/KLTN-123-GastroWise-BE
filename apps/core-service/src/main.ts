@@ -5,9 +5,11 @@ import { ValidationPipe } from '@nestjs/common';
 import { CorrelationIdMiddleware } from '@shared/utils/correlation-id.middleware';
 import { resolveCorsAllowedOrigins } from '@shared/utils/cors-origins.util';
 import { UPLOADS_ROOT_DIR } from './auth/avatar-upload.util';
+import { applyCoreBodyLimits } from './http-body-limit';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  applyCoreBodyLimits(app);
   const port = process.env.CORE_SERVICE_PORT || process.env.PORT || 3001;
 
   console.log('========================================');

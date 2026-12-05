@@ -181,8 +181,16 @@ export interface DuplicateCandidateEntry {
   externalSource: string;
   externalSourceId: string;
   tenQuan: string;
-  matchType: 'intra_batch' | 'existing_db_candidate';
+  matchType:
+    | 'intra_batch'
+    | 'existing_db_candidate'
+    | 'suspected_intra_batch'
+    | 'suspected_db_candidate';
   matchedDocId?: string;
+  /** [M13.3] Index of the earlier record in the same batch this one matches. */
+  matchedRecordIndex?: number;
+  /** [M13.3] Which identifying key produced an exact intra-batch match. */
+  matchedKey?: 'external_id' | 'slug' | 'url' | 'name_address';
 }
 
 export interface RejectedRecordSample {
@@ -209,6 +217,8 @@ export interface DataQualityReport {
     existingDbCandidateCount: number;
     confirmedDuplicatesCount: number;
     totalCandidateCount: number;
+    /** [M13.3] Near-duplicates (similar name nearby, same phone); need review. */
+    suspectedCount?: number;
     note: string;
     samples: DuplicateCandidateEntry[];
   };

@@ -24,6 +24,10 @@ import {
   normalizeRestaurantTags,
   parseRestaurantPriceVnd,
 } from '@shared/utils/restaurant-normalizer.util';
+import {
+  isPubliclyListedRestaurant,
+  publicVisibilityFilter,
+} from '../restaurants/restaurant-visibility';
 
 @UseGuards(InternalAuthGuard)
 @Controller('internal/restaurants')
@@ -41,7 +45,9 @@ export class InternalRestaurantsController {
     @Query('radius_km') radiusKm: number = 10,
     @Query('limit') limit: number = 50,
   ): Promise<{ candidates: RestaurantCandidateDto[]; total: number }> {
-    const filter: any = {};
+    // [M13.3] Planning may only schedule publicly listed restaurants. The rule's
+    // keys stay top-level (no $and) because MongoDB rejects $near inside $and.
+    const filter: any = publicVisibilityFilter();
 
     if (tags) {
       const tagList = Array.isArray(tags) ? tags : [tags];
@@ -90,7 +96,9 @@ export class InternalRestaurantsController {
   @Get(':id')
   async getById(@Param('id') id: string): Promise<RestaurantCandidateDto> {
     const doc: any = await this.restaurantModel.findById(id).lean().exec();
-    if (!doc) {
+    // [M13.3] Only used to add a stop to an itinerary: closed, pending,
+    // flagged or rejected restaurants must not be scheduled.
+    if (!doc || !isPubliclyListedRestaurant(doc)) {
       throw new NotFoundException(`Restaurant with ID "${id}" not found`);
     }
 

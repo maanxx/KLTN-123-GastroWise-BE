@@ -49,6 +49,8 @@ export interface DataQualityEvaluationResult {
   warnings: IngestionValidationIssue[];
   infos: IngestionValidationIssue[];
   report: DataQualityReport;
+  /** [M13.3] Every exact intra-batch duplicate (the report keeps only a sample). */
+  duplicateCandidates: DuplicateCandidateEntry[];
 }
 
 const MISSING_ERROR_CODES = new Set([
@@ -72,6 +74,7 @@ const INVALID_ERROR_CODES = new Set([
   'INVALID_PHONE_NUMBER',
   'INCOMPLETE_ADDRESS',
   'AMBIGUOUS_RATING_SCALE',
+  'INVALID_PRICE_RANGE',
 ]);
 
 function normalizeMatchToken(value: unknown): string {
@@ -143,11 +146,18 @@ export function buildDataQualityReport(params: {
     (d) => d.matchType === 'existing_db_candidate',
   ).length;
   const totalCandidateCount = intraBatchCount + existingDbCandidateCount;
+  const suspectedCount = params.duplicateCandidates.filter(
+    (d) =>
+      d.matchType === 'suspected_intra_batch' ||
+      d.matchType === 'suspected_db_candidate',
+  ).length;
 
   const overallQualityStatus: DataQualityStatus =
     params.rejectedRecords > 0 || params.errors.length > 0
       ? 'FAILED'
-      : warningRecordIndices.size > 0 || totalCandidateCount > 0
+      : warningRecordIndices.size > 0 ||
+          totalCandidateCount > 0 ||
+          suspectedCount > 0
         ? 'PASSED_WITH_WARNINGS'
         : 'PASSED';
 
@@ -168,6 +178,7 @@ export function buildDataQualityReport(params: {
       existingDbCandidateCount,
       confirmedDuplicatesCount: 0,
       totalCandidateCount,
+      suspectedCount,
       note: 'Duplicate candidates are flagged for review or upsert matching only; confirmed duplicates require human review and existing records are never auto-deleted or merged.',
       samples: params.duplicateCandidates.slice(
         0,
@@ -297,10 +308,11 @@ export function evaluateRestaurantDataQuality(
   const validatedCandidates: NormalizedRestaurantCandidate[] = [];
   const duplicateCandidates: DuplicateCandidateEntry[] = [];
 
-  const seenTier1 = new Set<string>();
-  const seenSlugs = new Set<string>();
-  const seenUrls = new Set<string>();
-  const seenNameAddr = new Set<string>();
+  // Key -> recordIndex of the first record that used it.
+  const seenTier1 = new Map<string, number>();
+  const seenSlugs = new Map<string, number>();
+  const seenUrls = new Map<string, number>();
+  const seenNameAddr = new Map<string, number>();
 
   for (const parsed of parsedRecords) {
     const outcome = validateAndNormalizeRestaurantRecord(
@@ -333,19 +345,29 @@ export function evaluateRestaurantDataQuality(
         ? `${normalizeMatchToken(cand.tenQuan)}::${normalizeMatchToken(cand.diaChi)}`
         : '';
 
-    const isDup =
-      seenTier1.has(tier1Key) ||
-      (slugKey.length > 0 && seenSlugs.has(slugKey)) ||
-      (urlKey.length > 0 && seenUrls.has(urlKey)) ||
-      (nameAddrKey.length > 0 && seenNameAddr.has(nameAddrKey));
+    const keyHits: Array<
+      [NonNullable<DuplicateCandidateEntry['matchedKey']>, number | undefined]
+    > = [
+      ['external_id', seenTier1.get(tier1Key)],
+      ['slug', slugKey.length > 0 ? seenSlugs.get(slugKey) : undefined],
+      ['url', urlKey.length > 0 ? seenUrls.get(urlKey) : undefined],
+      [
+        'name_address',
+        nameAddrKey.length > 0 ? seenNameAddr.get(nameAddrKey) : undefined,
+      ],
+    ];
+    const firstHit = keyHits.find(([, index]) => index !== undefined);
+    const matchedRecordIndex = firstHit?.[1];
 
-    if (isDup) {
+    if (matchedRecordIndex !== undefined) {
       duplicateCandidates.push({
         recordIndex: cand.recordIndex,
         externalSource: cand.externalSource,
         externalSourceId: cand.externalSourceId,
         tenQuan: cand.tenQuan,
         matchType: 'intra_batch',
+        matchedRecordIndex,
+        matchedKey: firstHit?.[0],
       });
       warnings.push({
         recordIndex: cand.recordIndex,
@@ -358,10 +380,10 @@ export function evaluateRestaurantDataQuality(
       continue;
     }
 
-    seenTier1.add(tier1Key);
-    if (slugKey) seenSlugs.add(slugKey);
-    if (urlKey) seenUrls.add(urlKey);
-    if (nameAddrKey) seenNameAddr.add(nameAddrKey);
+    seenTier1.set(tier1Key, cand.recordIndex);
+    if (slugKey) seenSlugs.set(slugKey, cand.recordIndex);
+    if (urlKey) seenUrls.set(urlKey, cand.recordIndex);
+    if (nameAddrKey) seenNameAddr.set(nameAddrKey, cand.recordIndex);
 
     warnings.push(...outcome.warnings);
     infos.push(...outcome.infos);
@@ -391,5 +413,6 @@ export function evaluateRestaurantDataQuality(
     warnings,
     infos,
     report,
+    duplicateCandidates,
   };
 }
