@@ -4,10 +4,11 @@ import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { CorrelationIdMiddleware } from '@shared/utils/correlation-id.middleware';
 import { resolveCorsAllowedOrigins } from '@shared/utils/cors-origins.util';
+import { resolvePlanningPort } from './planning-port.util';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  const port = process.env.PLANNING_SERVICE_PORT || 3003;
+  const port = resolvePlanningPort(process.env);
 
   console.log('========================================');
   console.log('🚀 GASTROWISE PLANNING SERVICE BOOTSTRAP');
