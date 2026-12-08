@@ -87,6 +87,18 @@ export interface RestaurantListExtraFilters {
 
 export const OWNER_SUBMISSION_REVIEW_REASON = 'OWNER_SUBMISSION_PENDING_REVIEW';
 export const ADMIN_REJECTED_REASON = 'REJECTED_BY_ADMIN';
+
+/**
+ * Returns the first non-blank image URL, or '' when there is no real image.
+ * Never substitute a stock/placeholder photo: clients render their own UI fallback.
+ */
+export function firstRealImageUrl(...candidates: unknown[]): string {
+  for (const value of candidates) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
 export const RESTAURANT_REVIEW_AUDIT_ACTIONS = {
   approve: 'RESTAURANT_REVIEW_APPROVE',
   reject: 'RESTAURANT_REVIEW_REJECT',
@@ -519,9 +531,7 @@ export class RestaurantsService {
       name: dto.name,
       description: dto.description || '',
       price: Number(dto.price) || 0,
-      image:
-        dto.image ||
-        'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80',
+      image: firstRealImageUrl(dto.image),
       isVegetarian: Boolean(dto.isVegetarian),
       tags: dto.tags || [],
     });
@@ -1305,16 +1315,8 @@ export class RestaurantsService {
       tenQuan: r.tenQuan || r.name || 'Nhà hàng GastroWise',
       address: r.diaChi || r.address || 'TP. Hồ Chí Minh',
       diaChi: r.diaChi || r.address || 'TP. Hồ Chí Minh',
-      coverImage:
-        r.avatarUrl ||
-        r.coverImage ||
-        r.cover_image ||
-        `https://picsum.photos/seed/${r._id || r.id}/1200/500`,
-      avatarUrl:
-        r.avatarUrl ||
-        r.coverImage ||
-        r.cover_image ||
-        `https://picsum.photos/seed/${r._id || r.id}/1200/500`,
+      coverImage: firstRealImageUrl(r.avatarUrl, r.coverImage, r.cover_image),
+      avatarUrl: firstRealImageUrl(r.avatarUrl, r.coverImage, r.cover_image),
       rating: normalizedRating,
       diemTrungBinh: normalizedRating,
       rawRating,
