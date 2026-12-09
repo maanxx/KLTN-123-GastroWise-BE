@@ -213,6 +213,8 @@ describe('Planning Service Authenticated Itinerary Integration (M10.12)', () => 
   let userAToken: string;
   let userBToken: string;
   let adminToken: string;
+  // [RBAC] Permissions the mocked Core auth-status returns for ADMIN_ID.
+  let adminPermissionsFromCore: string[] = [];
   let invalidSecretToken: string;
   const originalEnv = { ...process.env };
 
@@ -283,6 +285,7 @@ describe('Planning Service Authenticated Itinerary Integration (M10.12)', () => 
   });
 
   beforeEach(() => {
+    adminPermissionsFromCore = ['itineraries.read', 'itineraries.manage'];
     itineraryModel._store.clear();
     mockHttpService.get.mockReset();
     mockHttpService.post.mockReset();
@@ -296,6 +299,7 @@ describe('Planning Service Authenticated Itinerary Integration (M10.12)', () => 
             userId,
             status: 'active',
             role: userId === ADMIN_ID ? 'admin' : 'user',
+            permissions: userId === ADMIN_ID ? adminPermissionsFromCore : [],
           },
         });
       }
@@ -737,5 +741,125 @@ describe('Planning Service Authenticated Itinerary Integration (M10.12)', () => 
       (await dispatchHttp(expressApp, 'DELETE', `/api/v1/itineraries/${ownerlessId}`, { token: adminToken })).status,
     ).toBe(200);
     expect(itineraryModel._store.size).toBe(0);
+  });
+
+  it('[RBAC] enforces itinerary permissions synced from Core auth-status, including immediate revocation and forged role claims', async () => {
+    const genRes = await dispatchHttp(
+      expressApp,
+      'POST',
+      '/api/v1/itineraries/generate',
+      {
+        token: userAToken,
+        body: {
+          prompt: 'Food tour phở và bánh mì',
+          start_time: '11:00',
+          end_time: '14:30',
+          lat: 10.7769,
+          lng: 106.7009,
+          budget: 300000,
+          desired_stops: 2,
+          routing_mode: 'motorbike',
+        },
+      },
+    );
+    expect(genRes.status).toBe(201);
+    const itineraryId = genRes.body._id;
+    expect(itineraryId).toBeDefined();
+
+    // Read-only admin: may list and read, may not change another user's itinerary.
+    adminPermissionsFromCore = ['itineraries.read'];
+    expect(
+      (
+        await dispatchHttp(expressApp, 'GET', '/api/v1/itineraries/all', {
+          token: adminToken,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await dispatchHttp(
+          expressApp,
+          'GET',
+          `/api/v1/itineraries/${itineraryId}`,
+          { token: adminToken },
+        )
+      ).status,
+    ).toBe(200);
+    const patchDenied = await dispatchHttp(
+      expressApp,
+      'PATCH',
+      `/api/v1/itineraries/${itineraryId}`,
+      {
+        token: adminToken,
+        body: { status: 'confirmed' },
+      },
+    );
+    expect(patchDenied.status).toBe(403);
+    expect(JSON.stringify(patchDenied.body)).toContain('itineraries.manage');
+    expect(
+      (
+        await dispatchHttp(
+          expressApp,
+          'DELETE',
+          `/api/v1/itineraries/${itineraryId}`,
+          { token: adminToken },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Revoked in Core: the very next request is refused, with the same token.
+    adminPermissionsFromCore = [];
+    const allDenied = await dispatchHttp(
+      expressApp,
+      'GET',
+      '/api/v1/itineraries/all',
+      { token: adminToken },
+    );
+    expect(allDenied.status).toBe(403);
+    expect(JSON.stringify(allDenied.body)).toContain('itineraries.read');
+    expect(
+      (
+        await dispatchHttp(
+          expressApp,
+          'GET',
+          `/api/v1/itineraries/${itineraryId}`,
+          { token: adminToken },
+        )
+      ).status,
+    ).toBe(403);
+
+    // A token claiming role admin is ignored: Core says USER_B is a user.
+    const forgedAdminToken = await jwtService.signAsync({
+      sub: USER_B_ID,
+      email: 'user-b@local.gastrowise.test',
+      role: 'admin',
+    });
+    expect(
+      (
+        await dispatchHttp(expressApp, 'GET', '/api/v1/itineraries/all', {
+          token: forgedAdminToken,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await dispatchHttp(
+          expressApp,
+          'GET',
+          `/api/v1/itineraries/${itineraryId}`,
+          { token: forgedAdminToken },
+        )
+      ).status,
+    ).toBe(403);
+
+    // Owner is unaffected and the itinerary is unchanged.
+    const ownerRead = await dispatchHttp(
+      expressApp,
+      'GET',
+      `/api/v1/itineraries/${itineraryId}`,
+      { token: userAToken },
+    );
+    expect(ownerRead.status).toBe(200);
+    expect(ownerRead.body.status).not.toBe('confirmed');
   });
 });

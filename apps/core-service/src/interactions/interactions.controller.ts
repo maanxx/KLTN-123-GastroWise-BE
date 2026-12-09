@@ -14,6 +14,7 @@ import { BatchInteractionDto } from './dto/batch-interaction.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { PermissionsGuard, RequirePermissions } from '@shared/rbac';
 
 @Controller('interactions')
 export class InteractionsController {
@@ -66,8 +67,9 @@ export class InteractionsController {
    * [P0-003 FIX] Export dữ liệu ma trận tương tác cho AI Microservice huấn luyện Collaborative Filtering
    * GET /interactions/matrix?limit=5000 (Chỉ cho phép Admin truy cập)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('analytics.read')
   @Get('matrix')
   async getMatrixExport(@Query('limit') limit?: number) {
     return this.interactionsService.getMatrixExport(

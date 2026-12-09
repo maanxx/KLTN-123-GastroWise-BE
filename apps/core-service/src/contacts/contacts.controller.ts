@@ -15,6 +15,7 @@ import { UpdateContactStatusDto } from './dto/update-contact-status.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { PermissionsGuard, RequirePermissions } from '@shared/rbac';
 
 @Controller('contacts')
 export class ContactsController {
@@ -31,8 +32,9 @@ export class ContactsController {
   /**
    * Admin: Xem danh sách liên hệ khách hàng
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('contacts.read')
   @Get()
   async findAll() {
     return this.contactsService.findAll();
@@ -44,8 +46,9 @@ export class ContactsController {
    * Body: { status: 'ĐANG XỬ LÝ' | 'ĐÃ GIẢI QUYẾT' }
    * Audit trail resolvedBy được lấy trực tiếp từ JWT của Admin đã đăng nhập.
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('contacts.manage')
   @Patch(':id')
   async updateStatus(
     @Req() req: any,
@@ -65,8 +68,9 @@ export class ContactsController {
   /**
    * Admin: Xóa liên hệ
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('contacts.manage')
   @Delete(':id')
   async remove(@Param('id') id: string) {
     return this.contactsService.remove(id);

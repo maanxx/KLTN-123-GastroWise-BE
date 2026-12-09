@@ -51,7 +51,19 @@ function nativeCursor(docs: unknown[]) {
   };
 }
 
-const ADMIN = { userId: new Types.ObjectId().toHexString(), role: 'admin' };
+// [RBAC] An admin holding the permissions these M13.3 flows need.
+const ADMIN = {
+  userId: new Types.ObjectId().toHexString(),
+  role: 'admin',
+  permissions: [
+    'restaurants.read',
+    'restaurants.create',
+    'restaurants.approve',
+    'data_quality.preview',
+    'data_quality.approve',
+    'data_quality.reject',
+  ],
+};
 const SUPER_ADMIN = {
   userId: new Types.ObjectId().toHexString(),
   role: 'super_admin',
@@ -329,6 +341,7 @@ describe('M13.3 admin data quality, review workflow and public visibility', () =
       expect(mockService.findAll.mock.calls[1][12]).toEqual({
         userId: 'a1',
         role: 'admin',
+        permissions: [],
       });
       await controller.findOne(restaurantId, {});
       expect(mockService.findOne).toHaveBeenLastCalledWith(

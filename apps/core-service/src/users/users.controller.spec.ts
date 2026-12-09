@@ -93,10 +93,14 @@ describe('UsersController (RBAC & Ownership)', () => {
       ).rejects.toThrow('Access Denied: You can only update your own account');
     });
 
-    it('should allow admin to update any user profile including role/status', async () => {
+    it('should allow admin with users.manage to update a user profile including role/status', async () => {
       const targetUserId = '64b8f0000000000000000099';
       const req = {
-        user: { userId: 'admin_id', role: 'admin' },
+        user: {
+          userId: 'admin_id',
+          role: 'admin',
+          permissions: ['users.manage'],
+        },
       };
       const dto: any = {
         role: 'owner',
@@ -146,10 +150,14 @@ describe('UsersController (RBAC & Ownership)', () => {
       );
     });
 
-    it('should allow admin to view any user profile and return sanitized safe DTO', async () => {
+    it('should allow admin with users.read to view any user profile and return sanitized safe DTO', async () => {
       const targetUserId = '64b8f0000000000000000099';
       const req = {
-        user: { userId: 'admin_id', role: 'admin' },
+        user: {
+          userId: 'admin_id',
+          role: 'admin',
+          permissions: ['users.read'],
+        },
       };
 
       const result: any = await controller.findOne(req, targetUserId);

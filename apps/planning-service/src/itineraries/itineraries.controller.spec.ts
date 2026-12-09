@@ -53,6 +53,7 @@ describe('ItinerariesController', () => {
       ['s2', 's1'],
       'user-1',
       'user',
+      [],
     );
     expect(res).toBeDefined();
   });
@@ -68,6 +69,7 @@ describe('ItinerariesController', () => {
       { restaurant_id: 'rest-1' },
       'user-1',
       'user',
+      [],
     );
     expect(res).toBeDefined();
   });
@@ -81,6 +83,7 @@ describe('ItinerariesController', () => {
       'stop-1',
       'user-1',
       'user',
+      [],
     );
     expect(res).toBeDefined();
   });
@@ -97,6 +100,7 @@ describe('ItinerariesController', () => {
       dto,
       'user-1',
       'user',
+      [],
     );
     expect(res).toBeDefined();
   });

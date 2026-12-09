@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { AdminPermissionsController } from './admin-permissions.controller';
 import { UsersController } from './users.controller';
 import { MongooseModule } from '@nestjs/mongoose';
 import { User, UserSchema } from './schemas/user.schema';
@@ -34,7 +35,7 @@ import {
       { name: Restaurant.name, schema: RestaurantSchema },
     ]),
   ],
-  controllers: [UsersController],
+  controllers: [UsersController, AdminPermissionsController],
   providers: [UsersService],
   exports: [UsersService],
 })

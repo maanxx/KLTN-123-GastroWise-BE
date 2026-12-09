@@ -34,10 +34,8 @@ export function withPublicVisibility(
   return { $and: [filter, publicVisibilityFilter()] };
 }
 
-export function isPrivilegedRestaurantViewer(role?: string | null): boolean {
-  const normalized = typeof role === 'string' ? role.trim().toLowerCase() : '';
-  return normalized === 'admin' || normalized === 'super_admin';
-}
+// [RBAC] isPrivilegedRestaurantViewer(role) was removed: viewing non-public
+// restaurants now requires `restaurants.read` (hasPermission in @shared/rbac).
 
 /**
  * Whether a restaurant awaits or failed review. Such records are hidden even

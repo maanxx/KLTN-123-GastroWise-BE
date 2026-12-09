@@ -83,6 +83,14 @@ export class User {
   })
   role: string;
 
+  /**
+   * Granular admin permissions (see `ADMIN_PERMISSIONS` in libs/shared/rbac).
+   * Only effective while `role === 'admin'`; only `super_admin` may change it
+   * (PATCH /users/:id/permissions). Default: none.
+   */
+  @Prop({ type: [String], default: [] })
+  permissions: string[];
+
   @Prop({ type: [String], default: [] })
   preferences: string[];
 

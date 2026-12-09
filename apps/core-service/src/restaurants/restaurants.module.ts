@@ -2,6 +2,7 @@
 import { Module } from '@nestjs/common';
 import { RestaurantsService } from './restaurants.service';
 import { RestaurantsController } from './restaurants.controller';
+import { AdminRestaurantsController } from './admin-restaurants.controller';
 import { DishesController } from './dishes.controller';
 import { RecommendationsController } from './recommendations.controller';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -38,6 +39,7 @@ import { AuthModule } from '../auth/auth.module';
     RestaurantsController,
     DishesController,
     RecommendationsController,
+    AdminRestaurantsController,
   ],
   providers: [RestaurantsService],
   exports: [RestaurantsService],

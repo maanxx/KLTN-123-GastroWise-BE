@@ -57,12 +57,20 @@ import {
 } from '@shared/ingestion';
 import { ValidateRestaurantDataQualityDto } from './dto/validate-restaurant-data-quality.dto';
 import {
-  isPrivilegedRestaurantViewer,
   isUnverifiedRestaurant,
   publicVisibilityFilter,
   withPublicVisibility,
 } from './restaurant-visibility';
 import { QueryDishesDto } from './dto/query-dishes.dto';
+import { QueryAdminRestaurantsDto } from './dto/query-admin-restaurants.dto';
+import { AdminPermission, hasPermission } from '@shared/rbac';
+
+/** Authenticated caller as seen by the restaurant service (RBAC-aware). */
+export type RestaurantActor = {
+  userId?: string;
+  role?: string;
+  permissions?: string[];
+};
 import {
   MAX_RECOMMENDATION_BUDGET_VND,
   QueryFoodRecommendationsDto,
@@ -86,6 +94,16 @@ export interface RestaurantListExtraFilters {
 }
 
 export const OWNER_SUBMISSION_REVIEW_REASON = 'OWNER_SUBMISSION_PENDING_REVIEW';
+/** [RBAC] Admin created a restaurant without `restaurants.approve`. */
+export const ADMIN_UNAPPROVED_SUBMISSION_REASON =
+  'ADMIN_SUBMISSION_PENDING_APPROVAL';
+
+/** [RBAC] Fields that publish, verify or feature a restaurant (`restaurants.approve`). */
+const RESTAURANT_APPROVAL_FIELDS = [
+  'status',
+  'isVerified',
+  'isFeatured',
+] as const;
 export const ADMIN_REJECTED_REASON = 'REJECTED_BY_ADMIN';
 
 /**
@@ -168,12 +186,14 @@ export class RestaurantsService {
 
   /**
    * Fail-closed restaurant ownership check for `owner` mutations.
-   * - `admin` role is explicitly permitted.
-   * - Non-admin actors require BOTH a non-empty actor userId and a matching restaurant.ownerId.
+   * - `super_admin`, and `admin` holding `permission`, may act on any restaurant.
+   * - An `admin` without `permission` is refused (defence in depth behind the guard).
+   * - Other actors require BOTH a non-empty actor userId and a matching restaurant.ownerId.
    */
   private assertRestaurantOwnership(
     restaurant: { ownerId?: unknown } | null | undefined,
-    actor?: { userId?: string; role?: string },
+    actor: RestaurantActor | undefined,
+    permission: AdminPermission,
   ): void {
     if (!actor) {
       return;
@@ -181,7 +201,12 @@ export class RestaurantsService {
     const normalizedRole =
       typeof actor.role === 'string' ? actor.role.trim().toLowerCase() : '';
     if (normalizedRole === 'admin' || normalizedRole === 'super_admin') {
-      return;
+      if (hasPermission(actor, permission)) {
+        return;
+      }
+      throw new ForbiddenException(
+        `Access Denied: Missing permission(s): [${permission}]`,
+      );
     }
 
     const normalizedActorId =
@@ -334,7 +359,15 @@ export class RestaurantsService {
     };
   }
 
-  async findDishes(query: QueryDishesDto = {}) {
+  /**
+   * @param restaurantScope [RBAC] Optional. When set (owner listing via
+   *   GET /admin/menu-items), only dishes of these restaurants are returned.
+   *   The public GET /dishes never passes it, so its behaviour is unchanged.
+   */
+  async findDishes(
+    query: QueryDishesDto = {},
+    restaurantScope?: Types.ObjectId[],
+  ) {
     const pageNum = Math.max(
       1,
       Math.min(MAX_PAGE_NUMBER, Math.floor(Number(query.page) || 1)),
@@ -369,6 +402,9 @@ export class RestaurantsService {
       andConditions.push({
         restaurantId: new Types.ObjectId(query.restaurantId),
       });
+    }
+    if (restaurantScope) {
+      andConditions.push({ restaurantId: { $in: restaurantScope } });
     }
 
     if (query.minPrice !== undefined || query.maxPrice !== undefined) {
@@ -503,7 +539,7 @@ export class RestaurantsService {
   async createMenuItem(
     restaurantId: string,
     dto: any,
-    actor?: { userId?: string; role?: string },
+    actor?: RestaurantActor,
   ) {
     let targetRest: any = null;
     if (restaurantId && Types.ObjectId.isValid(restaurantId)) {
@@ -524,7 +560,7 @@ export class RestaurantsService {
       );
     }
 
-    this.assertRestaurantOwnership(targetRest, actor);
+    this.assertRestaurantOwnership(targetRest, actor, 'menu.create');
 
     const item = new this.menuItemModel({
       restaurantId: new Types.ObjectId(String(targetRest._id)),
@@ -538,11 +574,7 @@ export class RestaurantsService {
     return item.save();
   }
 
-  async updateMenuItem(
-    menuId: string,
-    dto: any,
-    actor?: { userId?: string; role?: string },
-  ) {
+  async updateMenuItem(menuId: string, dto: any, actor?: RestaurantActor) {
     if (!menuId || !Types.ObjectId.isValid(menuId)) {
       throw new NotFoundException(`ID món ăn "${menuId}" không hợp lệ.`);
     }
@@ -555,17 +587,14 @@ export class RestaurantsService {
         .findById(existingItem.restaurantId)
         .lean()
         .exec();
-      this.assertRestaurantOwnership(parentRestaurant, actor);
+      this.assertRestaurantOwnership(parentRestaurant, actor, 'menu.update');
     }
     return this.menuItemModel
       .findByIdAndUpdate(menuId, dto, { new: true, runValidators: true })
       .exec();
   }
 
-  async deleteMenuItem(
-    menuId: string,
-    actor?: { userId?: string; role?: string },
-  ) {
+  async deleteMenuItem(menuId: string, actor?: RestaurantActor) {
     if (!menuId || !Types.ObjectId.isValid(menuId)) {
       throw new NotFoundException(`ID món ăn "${menuId}" không hợp lệ.`);
     }
@@ -578,14 +607,14 @@ export class RestaurantsService {
         .findById(existingItem.restaurantId)
         .lean()
         .exec();
-      this.assertRestaurantOwnership(parentRestaurant, actor);
+      this.assertRestaurantOwnership(parentRestaurant, actor, 'menu.delete');
     }
     return this.menuItemModel.findByIdAndDelete(menuId).exec();
   }
 
   async create(
     createRestaurantDto: any,
-    actor?: { userId?: string; role?: string },
+    actor?: RestaurantActor,
   ): Promise<RestaurantDocument> {
     const restaurantData: any = {
       ...createRestaurantDto,
@@ -610,6 +639,14 @@ export class RestaurantsService {
       restaurantData.status = 'pending';
       restaurantData.requiresManualReview = true;
       restaurantData.quarantineReason = OWNER_SUBMISSION_REVIEW_REASON;
+    } else if (actor && !hasPermission(actor, 'restaurants.approve')) {
+      // [RBAC] Admin có restaurants.create nhưng không có restaurants.approve:
+      // quán mới phải chờ người có quyền duyệt, không tự công bố/xác minh.
+      delete restaurantData.isVerified;
+      delete restaurantData.isFeatured;
+      restaurantData.status = 'pending';
+      restaurantData.requiresManualReview = true;
+      restaurantData.quarantineReason = ADMIN_UNAPPROVED_SUBMISSION_REASON;
     }
 
     const hasLat =
@@ -1367,7 +1404,7 @@ export class RestaurantsService {
     city: string = '',
     tags: string = '',
     extraFilters: RestaurantListExtraFilters = {},
-    viewer?: { userId?: string; role?: string },
+    viewer?: RestaurantActor,
   ): Promise<any> {
     const pageNum = Math.max(
       1,
@@ -1409,9 +1446,10 @@ export class RestaurantsService {
     sortOptions[sortField] = sortDirection;
 
     // 2. Setup Filter
-    // [M13.3] Only admins may list closed, pending or under-review restaurants.
+    // [M13.3][RBAC] Only super_admin / admins holding `restaurants.read` may
+    // list closed, pending or under-review restaurants.
     const andConditions: Array<Record<string, unknown>> = [];
-    if (isPrivilegedRestaurantViewer(viewer?.role) && extraFilters.status) {
+    if (hasPermission(viewer, 'restaurants.read') && extraFilters.status) {
       if (extraFilters.status !== 'all') {
         andConditions.push({ status: extraFilters.status });
       }
@@ -1774,7 +1812,7 @@ export class RestaurantsService {
 
   async findOne(
     idOrSlug: string,
-    viewer?: { userId?: string; role?: string },
+    viewer?: RestaurantActor,
   ): Promise<RestaurantDocument> {
     if (!idOrSlug || !/^[a-zA-Z0-9_-]{1,128}$/.test(idOrSlug)) {
       throw new BadRequestException(
@@ -1810,17 +1848,18 @@ export class RestaurantsService {
   }
 
   /**
-   * [M13.3] Pending, under-review and rejected restaurants are visible only to
-   * admins and to the restaurant's own owner; everyone else gets a 404.
+   * [M13.3][RBAC] Pending, under-review and rejected restaurants are visible
+   * only to super_admin / admins holding `restaurants.read` and to the
+   * restaurant's own owner; everyone else gets a 404.
    */
   private canViewRestaurant(
     restaurant: unknown,
-    viewer?: { userId?: string; role?: string },
+    viewer?: RestaurantActor,
   ): boolean {
     if (!isUnverifiedRestaurant(restaurant)) {
       return true;
     }
-    if (isPrivilegedRestaurantViewer(viewer?.role)) {
+    if (hasPermission(viewer, 'restaurants.read')) {
       return true;
     }
     const ownerId = (restaurant as { ownerId?: unknown })?.ownerId;
@@ -1832,7 +1871,7 @@ export class RestaurantsService {
   async update(
     id: string,
     updateRestaurantDto: any,
-    actor?: { userId?: string; role?: string },
+    actor?: RestaurantActor,
   ): Promise<RestaurantDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID nhà hàng "${id}" không hợp lệ.`);
@@ -1844,11 +1883,31 @@ export class RestaurantsService {
       if (!existingForCheck) {
         throw new NotFoundException(`Không tìm thấy nhà hàng với ID "${id}"`);
       }
-      this.assertRestaurantOwnership(existingForCheck, actor);
+      this.assertRestaurantOwnership(
+        existingForCheck,
+        actor,
+        'restaurants.update',
+      );
     }
 
     const dto = { ...updateRestaurantDto };
     const updateActorRole = actor?.role?.trim().toLowerCase();
+    if (
+      actor &&
+      (updateActorRole === 'admin' || updateActorRole === 'super_admin') &&
+      !hasPermission(actor, 'restaurants.approve')
+    ) {
+      // [RBAC] Chỉ từ chối khi giá trị thực sự đổi (form sửa thường gửi lại cả object).
+      const changedApprovalFields = RESTAURANT_APPROVAL_FIELDS.filter(
+        (field) =>
+          dto[field] !== undefined && dto[field] !== existingForCheck?.[field],
+      );
+      if (changedApprovalFields.length > 0) {
+        throw new ForbiddenException(
+          `Access Denied: Missing permission(s): [restaurants.approve] to change ${changedApprovalFields.join(', ')}`,
+        );
+      }
+    }
     if (actor && updateActorRole !== 'admin' && updateActorRole !== 'super_admin') {
       delete dto.isVerified;
       delete dto.isFeatured;
@@ -2673,6 +2732,135 @@ export class RestaurantsService {
   }
 
   /**
+   * [RBAC] IDs of restaurants owned by `actorId` (empty for an invalid id).
+   */
+  private async findOwnedRestaurantIds(
+    actorId: string | undefined,
+  ): Promise<Types.ObjectId[]> {
+    const id = typeof actorId === 'string' ? actorId.trim() : '';
+    if (!id || !Types.ObjectId.isValid(id)) {
+      return [];
+    }
+    const owned = await this.restaurantModel
+      .find({ ownerId: new Types.ObjectId(id) })
+      .select('_id')
+      .lean()
+      .exec();
+    return owned.map((doc: any) => doc._id as Types.ObjectId);
+  }
+
+  private isOwnerActor(actor?: RestaurantActor): boolean {
+    return (
+      typeof actor?.role === 'string' &&
+      actor.role.trim().toLowerCase() === 'owner'
+    );
+  }
+
+  /**
+   * [RBAC] GET /admin/restaurants. Admin listing that does NOT go through the
+   * public visibility filter:
+   * - super_admin / admin with `restaurants.read`: every restaurant, optional
+   *   `status` filter;
+   * - owner: only restaurants it owns (any status);
+   * - anyone else: refused.
+   * Response shape matches the public list (`data`, `meta`, ...).
+   */
+  async findAdminRestaurants(
+    query: QueryAdminRestaurantsDto,
+    actor: RestaurantActor,
+  ) {
+    const andConditions: Array<Record<string, unknown>> = [];
+    if (this.isOwnerActor(actor)) {
+      const actorId =
+        typeof actor.userId === 'string' ? actor.userId.trim() : '';
+      if (!actorId || !Types.ObjectId.isValid(actorId)) {
+        throw new ForbiddenException(
+          'Access Denied: Valid authenticated owner identity is required.',
+        );
+      }
+      andConditions.push({ ownerId: new Types.ObjectId(actorId) });
+    } else if (!hasPermission(actor, 'restaurants.read')) {
+      throw new ForbiddenException(
+        'Access Denied: Missing permission(s): [restaurants.read]',
+      );
+    }
+    if (query.status && query.status !== 'all') {
+      andConditions.push({ status: query.status });
+    }
+    const search = typeof query.search === 'string' ? query.search.trim() : '';
+    if (search) {
+      const safeSearch = escapeRegex(search);
+      andConditions.push({
+        $or: [
+          { tenQuan: { $regex: safeSearch, $options: 'i' } },
+          { diaChi: { $regex: safeSearch, $options: 'i' } },
+        ],
+      });
+    }
+    const filter: Record<string, unknown> =
+      andConditions.length === 0
+        ? {}
+        : andConditions.length === 1
+          ? andConditions[0]
+          : { $and: andConditions };
+
+    const pageNum = Math.max(
+      1,
+      Math.min(MAX_PAGE_NUMBER, Math.floor(Number(query.page) || 1)),
+    );
+    const limitNum = Math.max(
+      1,
+      Math.min(MAX_PAGE_LIMIT, Math.floor(Number(query.limit) || 20)),
+    );
+    const [total, rawData] = await Promise.all([
+      this.restaurantModel.countDocuments(filter).exec(),
+      this.restaurantModel
+        .find(filter)
+        .select(RESTAURANT_PUBLIC_PROJECTION)
+        .sort({ diemTrungBinh: -1, _id: 1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .exec(),
+    ]);
+    const totalPages = Math.ceil(total / limitNum);
+    return {
+      data: rawData.map((res: any) => this.mapRestaurantToDTO(res)),
+      meta: { page: pageNum, limit: limitNum, total, totalPages },
+      total,
+      page: pageNum,
+      limit: limitNum,
+      totalPages,
+    };
+  }
+
+  /**
+   * [RBAC] GET /admin/menu-items. super_admin / admin with `menu.read`: every
+   * dish; owner: only dishes of restaurants it owns (asking for another
+   * restaurant's menu is refused).
+   */
+  async findAdminMenuItems(query: QueryDishesDto, actor: RestaurantActor) {
+    if (!this.isOwnerActor(actor)) {
+      if (!hasPermission(actor, 'menu.read')) {
+        throw new ForbiddenException(
+          'Access Denied: Missing permission(s): [menu.read]',
+        );
+      }
+      return this.findDishes(query);
+    }
+    const ownedIds = await this.findOwnedRestaurantIds(actor.userId);
+    if (
+      query.restaurantId &&
+      query.restaurantId !== 'all' &&
+      !ownedIds.some((id) => String(id) === query.restaurantId)
+    ) {
+      throw new ForbiddenException(
+        'Access Denied: You do not own this restaurant.',
+      );
+    }
+    return this.findDishes(query, ownedIds);
+  }
+
+  /**
    * [M13.3] Approve or reject a restaurant. The audit entry is written first;
    * if it cannot be stored the decision is refused, so no review goes
    * unrecorded.
@@ -2681,13 +2869,18 @@ export class RestaurantsService {
     id: string,
     decision: 'approve' | 'reject',
     note: string | undefined,
-    actor: { userId?: string; role?: string },
+    actor: RestaurantActor,
   ) {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID nhà hàng "${id}" không hợp lệ.`);
     }
-    if (!isPrivilegedRestaurantViewer(actor?.role)) {
-      throw new ForbiddenException('Only admins can review restaurants.');
+    // [RBAC] approve -> data_quality.approve, reject -> data_quality.reject.
+    const requiredPermission: AdminPermission =
+      decision === 'approve' ? 'data_quality.approve' : 'data_quality.reject';
+    if (!hasPermission(actor, requiredPermission)) {
+      throw new ForbiddenException(
+        `Access Denied: Missing permission(s): [${requiredPermission}]`,
+      );
     }
     const actorId = typeof actor.userId === 'string' ? actor.userId.trim() : '';
     if (!actorId || !Types.ObjectId.isValid(actorId)) {
