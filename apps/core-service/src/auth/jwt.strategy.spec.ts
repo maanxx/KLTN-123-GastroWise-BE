@@ -50,6 +50,8 @@ describe('JwtStrategy (Core Service)', () => {
       sub: 'user-id-456',
       email: 'user@gastrowise.com',
       role: 'admin',
+      // [RBAC] no stored permissions -> none in effect
+      permissions: [],
       status: 'active',
     });
   });

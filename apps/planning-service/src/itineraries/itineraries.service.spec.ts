@@ -620,43 +620,108 @@ describe('ItinerariesService (Planning Microservice ACL & Heuristics)', () => {
     const allPaths = [
       {
         name: 'getItineraryById (read)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.getItineraryById(id, actorId, actorRole),
+        permission: 'itineraries.read',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) => service.getItineraryById(id, actorId, actorRole, actorPermissions),
       },
       {
         name: 'updateStatus (update)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.updateStatus(id, 'confirmed', actorId, actorRole),
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) =>
+          service.updateStatus(
+            id,
+            'confirmed',
+            actorId,
+            actorRole,
+            actorPermissions,
+          ),
       },
       {
         name: 'reorderStops (reorder)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.reorderStops(id, ['stop-2', 'stop-1'], actorId, actorRole),
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) =>
+          service.reorderStops(
+            id,
+            ['stop-2', 'stop-1'],
+            actorId,
+            actorRole,
+            actorPermissions,
+          ),
       },
       {
         name: 'recalculateItinerary (recalculate)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) =>
           service.recalculateItinerary(
             id,
             { budget: 350000, routing_mode: 'car' },
             actorId,
             actorRole,
+            actorPermissions,
           ),
       },
       {
         name: 'addStop (add-stop)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.addStop(id, { restaurant_id: 'rest-1' }, actorId, actorRole),
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) =>
+          service.addStop(
+            id,
+            { restaurant_id: 'rest-1' },
+            actorId,
+            actorRole,
+            actorPermissions,
+          ),
       },
       {
         name: 'removeStop (remove-stop)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.removeStop(id, 'stop-2', actorId, actorRole),
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) =>
+          service.removeStop(
+            id,
+            'stop-2',
+            actorId,
+            actorRole,
+            actorPermissions,
+          ),
       },
       {
         name: 'deleteItinerary (delete)',
-        invoke: (id: string, actorId?: any, actorRole?: any) =>
-          service.deleteItinerary(id, actorId, actorRole),
+        permission: 'itineraries.manage',
+        invoke: (
+          id: string,
+          actorId?: any,
+          actorRole?: any,
+          actorPermissions?: string[],
+        ) => service.deleteItinerary(id, actorId, actorRole, actorPermissions),
       },
     ];
 
@@ -756,8 +821,82 @@ describe('ItinerariesService (Planning Microservice ACL & Heuristics)', () => {
             exec: jest.fn().mockResolvedValue(doc),
           });
 
-          await expect(op.invoke(id, adminId, 'admin')).resolves.toBeDefined();
+          await expect(
+            op.invoke(id, adminId, 'admin', [
+              'itineraries.read',
+              'itineraries.manage',
+            ]),
+          ).resolves.toBeDefined();
         }
+      }
+    });
+
+    const primeDoc = (id: string, recordOwner?: string) => {
+      const doc = buildItineraryDoc(id, recordOwner);
+      mockItineraryModel.findById.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+      mockItineraryModel.findByIdAndUpdate.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue({ ...doc, status: 'confirmed' }),
+      });
+      mockItineraryModel.findByIdAndDelete.mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+      return doc;
+    };
+
+    it('6. [RBAC] denies an admin without itinerary permissions on non-owned and unowned records across all 7 paths', async () => {
+      for (const recordOwner of [ownerId, undefined]) {
+        for (const op of allPaths) {
+          const id = new Types.ObjectId().toString();
+          primeDoc(id, recordOwner);
+          await expect(op.invoke(id, adminId, 'admin', [])).rejects.toThrow(
+            `Missing permission(s): [${op.permission}]`,
+          );
+        }
+      }
+    });
+
+    it('7. [RBAC] itineraries.read allows reading but not changing another user itinerary', async () => {
+      for (const op of allPaths) {
+        const id = new Types.ObjectId().toString();
+        primeDoc(id, ownerId);
+        const attempt = op.invoke(id, adminId, 'admin', ['itineraries.read']);
+        if (op.permission === 'itineraries.read') {
+          await expect(attempt).resolves.toBeDefined();
+        } else {
+          await expect(attempt).rejects.toThrow(ForbiddenException);
+        }
+      }
+    });
+
+    it('8. [RBAC] an admin without permissions still manages its own itinerary', async () => {
+      for (const op of allPaths) {
+        const id = new Types.ObjectId().toString();
+        primeDoc(id, adminId);
+        await expect(
+          op.invoke(id, adminId, 'admin', []),
+        ).resolves.toBeDefined();
+      }
+    });
+
+    it('9. [RBAC] super_admin needs no stored permissions; permissions stored on a user are ignored', async () => {
+      for (const op of allPaths) {
+        const id = new Types.ObjectId().toString();
+        primeDoc(id, ownerId);
+        await expect(
+          op.invoke(id, adminId, 'super_admin', []),
+        ).resolves.toBeDefined();
+      }
+      for (const op of allPaths) {
+        const id = new Types.ObjectId().toString();
+        primeDoc(id, ownerId);
+        await expect(
+          op.invoke(id, otherUserId, 'user', [
+            'itineraries.read',
+            'itineraries.manage',
+          ]),
+        ).rejects.toThrow('You do not own this itinerary');
       }
     });
   });

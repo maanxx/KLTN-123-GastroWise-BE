@@ -27,6 +27,7 @@ import {
   normalizeStopOrderIndexes,
   parseRestaurantPriceVnd,
 } from '@shared/utils/restaurant-normalizer.util';
+import { AdminPermission, hasPermission } from '@shared/rbac';
 
 export function calculateHaversineDistanceKm(
   lat1: number,
@@ -515,20 +516,35 @@ export class ItinerariesService {
 
   /**
    * Fail-closed ownership authorization guard for all itinerary operations.
-   * - Admin role (verified by JwtAuthGuard / RolesGuard) is explicitly allowed.
-   * - Non-admin access requires BOTH a non-empty actorId and a non-empty itinerary owner ID,
-   *   and succeeds only on an exact match. Missing actorId or ownerId is always denied.
+   * - [RBAC] super_admin, and admin holding `requiredPermission`
+   *   (itineraries.read / itineraries.manage, synced from Core auth-status),
+   *   may access any itinerary.
+   * - Everyone else, admins without the permission included, requires BOTH a
+   *   non-empty actorId and a non-empty itinerary owner ID, and succeeds only
+   *   on an exact match. Missing actorId or ownerId is always denied.
    */
   private assertItineraryAccess(
     itinerary: { user_id?: unknown } | null | undefined,
-    actorId?: string,
-    actorRole?: string,
+    actorId: string | undefined,
+    actorRole: string | undefined,
+    requiredPermission: AdminPermission,
+    actorPermissions?: readonly string[],
   ): void {
-    const normalizedRole =
-      typeof actorRole === 'string' ? actorRole.trim().toLowerCase() : '';
-    if (normalizedRole === 'admin' || normalizedRole === 'super_admin') {
+    if (
+      hasPermission(
+        { role: actorRole, permissions: actorPermissions },
+        requiredPermission,
+      )
+    ) {
       return;
     }
+    const normalizedRole =
+      typeof actorRole === 'string' ? actorRole.trim().toLowerCase() : '';
+    const isPrivilegedRole =
+      normalizedRole === 'admin' || normalizedRole === 'super_admin';
+    const deniedMessage = isPrivilegedRole
+      ? `Access Denied: Missing permission(s): [${requiredPermission}]`
+      : 'Access Denied: You do not own this itinerary.';
 
     const normalizedActorId =
       typeof actorId === 'string' ? actorId.trim() : '';
@@ -545,14 +561,14 @@ export class ItinerariesService {
         : '';
     if (!normalizedOwnerId) {
       throw new ForbiddenException(
-        'Access Denied: Itinerary ownership cannot be verified.',
+        isPrivilegedRole
+          ? deniedMessage
+          : 'Access Denied: Itinerary ownership cannot be verified.',
       );
     }
 
     if (normalizedOwnerId !== normalizedActorId) {
-      throw new ForbiddenException(
-        'Access Denied: You do not own this itinerary.',
-      );
+      throw new ForbiddenException(deniedMessage);
     }
   }
 
@@ -577,6 +593,7 @@ export class ItinerariesService {
     id: string,
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id) || !/^[0-9a-fA-F]{24}$/.test(id)) {
       throw new NotFoundException(
@@ -587,7 +604,13 @@ export class ItinerariesService {
     if (!itinerary) {
       throw new NotFoundException('Không tìm thấy lộ trình');
     }
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.read',
+      actorPermissions,
+    );
     return itinerary;
   }
 
@@ -596,6 +619,7 @@ export class ItinerariesService {
     stopIds: string[],
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
@@ -606,7 +630,13 @@ export class ItinerariesService {
       throw new NotFoundException('Không tìm thấy lộ trình để sắp xếp lại.');
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     const existingStopsMap = new Map<string, any>();
     for (const s of itinerary.stops) {
@@ -660,6 +690,7 @@ export class ItinerariesService {
     dto: AddStopDto,
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
@@ -670,7 +701,13 @@ export class ItinerariesService {
       throw new NotFoundException('Không tìm thấy lộ trình để thêm điểm dừng.');
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     // Retrieve restaurant details via CoreApiClient ACL (Zero direct DB query)
     const restaurant = await this.coreApiClient.getRestaurantById(
@@ -757,6 +794,7 @@ export class ItinerariesService {
     stopId: string,
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
@@ -767,7 +805,13 @@ export class ItinerariesService {
       throw new NotFoundException('Không tìm thấy lộ trình để xóa điểm dừng.');
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     const filteredStops = itinerary.stops.filter((s) => s.stop_id !== stopId);
     if (filteredStops.length === itinerary.stops.length) {
@@ -811,6 +855,7 @@ export class ItinerariesService {
     dto: RecalculateItineraryDto,
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
@@ -821,7 +866,13 @@ export class ItinerariesService {
       throw new NotFoundException('Không tìm thấy lộ trình để tính toán lại.');
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     if (dto.budget !== undefined) itinerary.budget = dto.budget;
     if (dto.start_time) itinerary.start_time = dto.start_time;
@@ -873,6 +924,7 @@ export class ItinerariesService {
     newStatus: string,
     actorId?: string,
     actorRole?: string,
+    actorPermissions?: readonly string[],
   ): Promise<Itinerary> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
@@ -890,7 +942,13 @@ export class ItinerariesService {
       );
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     const auditUpdate: any = { status: newStatus };
     const now = new Date();
@@ -950,11 +1008,21 @@ export class ItinerariesService {
     return updated;
   }
 
-  async remove(id: string, actorId?: string, actorRole?: string) {
-    return this.deleteItinerary(id, actorId, actorRole);
+  async remove(
+    id: string,
+    actorId?: string,
+    actorRole?: string,
+    actorPermissions?: readonly string[],
+  ) {
+    return this.deleteItinerary(id, actorId, actorRole, actorPermissions);
   }
 
-  async deleteItinerary(id: string, actorId?: string, actorRole?: string) {
+  async deleteItinerary(
+    id: string,
+    actorId?: string,
+    actorRole?: string,
+    actorPermissions?: readonly string[],
+  ) {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`ID lộ trình "${id}" không hợp lệ.`);
     }
@@ -964,7 +1032,13 @@ export class ItinerariesService {
       throw new NotFoundException('Không tìm thấy lộ trình để xóa.');
     }
 
-    this.assertItineraryAccess(itinerary, actorId, actorRole);
+    this.assertItineraryAccess(
+      itinerary,
+      actorId,
+      actorRole,
+      'itineraries.manage',
+      actorPermissions,
+    );
 
     return this.itineraryModel.findByIdAndDelete(id).exec();
   }

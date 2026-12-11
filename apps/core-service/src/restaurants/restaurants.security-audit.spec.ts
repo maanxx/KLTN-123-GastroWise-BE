@@ -235,19 +235,35 @@ describe('M11.1 Security Audit Regressions (JWT Verification, Owner AuthZ, Legac
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('preserves explicit admin RBAC across owned and unowned restaurants and menu items', async () => {
+    it('preserves explicit admin RBAC (with the matching permissions) across owned and unowned restaurants and menu items', async () => {
+      // [RBAC] admin may act on any restaurant only with the matching permission.
+      const adminWithPermissions = {
+        userId: adminId,
+        role: 'admin',
+        permissions: [
+          'restaurants.update',
+          'restaurants.approve',
+          'menu.create',
+          'menu.update',
+          'menu.delete',
+        ],
+      };
       const { service } = buildMocks(undefined);
       await expect(
-        service.update(restId, { isVerified: true }, { userId: adminId, role: 'admin' }),
+        service.update(restId, { isVerified: true }, adminWithPermissions),
       ).resolves.toBeDefined();
       await expect(
-        service.createMenuItem(restId, { name: 'Admin Dish', price: 60000 }, { userId: adminId, role: 'admin' }),
+        service.createMenuItem(
+          restId,
+          { name: 'Admin Dish', price: 60000 },
+          adminWithPermissions,
+        ),
       ).resolves.toBeDefined();
       await expect(
-        service.updateMenuItem(menuId, { price: 70000 }, { userId: adminId, role: 'admin' }),
+        service.updateMenuItem(menuId, { price: 70000 }, adminWithPermissions),
       ).resolves.toBeDefined();
       await expect(
-        service.deleteMenuItem(menuId, { userId: adminId, role: 'admin' }),
+        service.deleteMenuItem(menuId, adminWithPermissions),
       ).resolves.toBeDefined();
     });
 

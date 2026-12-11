@@ -10,6 +10,8 @@ export class SafeUserResponseDto {
   bio?: string;
   picture?: string;
   role: string;
+  /** Granular admin permissions; empty for every role except `admin`. */
+  permissions?: string[];
   status: string;
   preferences: string[];
   savedRestaurants: any[];

@@ -18,6 +18,7 @@ import { UpdateItineraryStatusDto } from './dto/update-itinerary-status.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { PermissionsGuard, RequirePermissions } from '@shared/rbac';
 
 @Controller('itineraries')
 export class ItinerariesController {
@@ -47,8 +48,9 @@ export class ItinerariesController {
    * [TASK-SEC-02] Admin: Lấy tất cả lộ trình của toàn hệ thống (Bảo vệ bằng RolesGuard)
    * GET /itineraries/all
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('itineraries.read')
   @Get('all')
   async getAllItineraries() {
     return this.itinerariesService.getAllItineraries();
@@ -59,7 +61,15 @@ export class ItinerariesController {
   async getItineraryById(@Request() req, @Param('id') id: string) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
-    return this.itinerariesService.getItineraryById(id, actorId, actorRole);
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
+    return this.itinerariesService.getItineraryById(
+      id,
+      actorId,
+      actorRole,
+      actorPermissions,
+    );
   }
 
   /**
@@ -75,11 +85,15 @@ export class ItinerariesController {
   ) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
     return this.itinerariesService.reorderStops(
       id,
       dto.stop_ids,
       actorId,
       actorRole,
+      actorPermissions,
     );
   }
 
@@ -96,7 +110,16 @@ export class ItinerariesController {
   ) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
-    return this.itinerariesService.addStop(id, dto, actorId, actorRole);
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
+    return this.itinerariesService.addStop(
+      id,
+      dto,
+      actorId,
+      actorRole,
+      actorPermissions,
+    );
   }
 
   /**
@@ -112,7 +135,16 @@ export class ItinerariesController {
   ) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
-    return this.itinerariesService.removeStop(id, stopId, actorId, actorRole);
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
+    return this.itinerariesService.removeStop(
+      id,
+      stopId,
+      actorId,
+      actorRole,
+      actorPermissions,
+    );
   }
 
   /**
@@ -128,11 +160,15 @@ export class ItinerariesController {
   ) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
     return this.itinerariesService.recalculateItinerary(
       id,
       dto,
       actorId,
       actorRole,
+      actorPermissions,
     );
   }
 
@@ -150,11 +186,15 @@ export class ItinerariesController {
   ) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
     return this.itinerariesService.updateStatus(
       id,
       body.status,
       actorId,
       actorRole,
+      actorPermissions,
     );
   }
 
@@ -167,6 +207,14 @@ export class ItinerariesController {
   async remove(@Request() req, @Param('id') id: string) {
     const actorId = req.user.userId || req.user.sub;
     const actorRole = req.user.role || 'user';
-    return this.itinerariesService.remove(id, actorId, actorRole);
+    const actorPermissions: string[] = Array.isArray(req.user.permissions)
+      ? req.user.permissions
+      : [];
+    return this.itinerariesService.remove(
+      id,
+      actorId,
+      actorRole,
+      actorPermissions,
+    );
   }
 }

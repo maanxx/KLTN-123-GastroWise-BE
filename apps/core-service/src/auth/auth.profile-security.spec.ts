@@ -52,13 +52,17 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
   beforeEach(() => {
     mockFindByIdAndUpdate.mockReset();
     mockFindById.mockReset();
-    mockFindById.mockReturnValue({
+    // Chainable like a Mongoose query (UsersService.update reads the current role).
+    const query: Record<string, unknown> = {
       exec: jest.fn().mockResolvedValue({
         _id: otherUserId,
         role: 'user',
         status: 'active',
       }),
-    });
+    };
+    query.select = jest.fn().mockReturnValue(query);
+    query.lean = jest.fn().mockReturnValue(query);
+    mockFindById.mockReturnValue(query);
   });
 
   it('1. rejects empty profile payload and stripped-to-empty unknown payloads with BadRequestException', async () => {
@@ -228,7 +232,7 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
     expect(mockFindByIdAndUpdate).not.toHaveBeenCalled();
   });
 
-  it('9. allows super_admin to manage roles and preserves admin management of owner/user', async () => {
+  it('9. allows super_admin to manage roles and preserves admin (users.manage) management of owner/user', async () => {
     const usersService = buildUsersService();
     const usersController = new UsersController(usersService);
 
@@ -243,13 +247,16 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
     });
 
     await usersController.update(
-      { user: { sub: 'admin-1', role: 'admin' } } as never,
+      {
+        user: { sub: 'admin-1', role: 'admin', permissions: ['users.manage'] },
+      } as never,
       otherUserId,
       { role: 'owner', status: 'active' },
     );
+    // [RBAC] role user -> owner changes the role, so stored permissions are cleared.
     expect(mockFindByIdAndUpdate).toHaveBeenCalledWith(
       otherUserId,
-      { role: 'owner', status: 'active' },
+      { role: 'owner', status: 'active', permissions: [] },
       { new: true, runValidators: true },
     );
 
@@ -261,7 +268,7 @@ describe('Auth Profile Privilege Escalation & RBAC Security (Phase 2.1)', () => 
     );
     expect(mockFindByIdAndUpdate).toHaveBeenCalledWith(
       otherUserId,
-      { role: 'super_admin', status: 'active' },
+      { role: 'super_admin', status: 'active', permissions: [] },
       { new: true, runValidators: true },
     );
   });

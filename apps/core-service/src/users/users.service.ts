@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { normalizePermissions } from '@shared/rbac';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateProfileDto } from '../auth/dto/update-profile.dto';
@@ -174,11 +175,64 @@ export class UsersService {
     if (!mongoose.Types.ObjectId.isValid(id)) {
       throw new NotFoundException(`Invalid ID format: ${id}`);
     }
+    const changes: Record<string, unknown> = { ...updateUserDto };
+    // [RBAC] Đổi role thì xoá permission: permission của admin cũ không được
+    // tự sống lại nếu tài khoản sau này được nâng lại thành admin.
+    if (updateUserDto.role !== undefined) {
+      const current = await this.userModel
+        .findById(id)
+        .select('role')
+        .lean()
+        .exec();
+      if (!current) {
+        throw new NotFoundException(`User #${id} not found`);
+      }
+      if ((current as { role?: string }).role !== updateUserDto.role) {
+        changes.permissions = [];
+      }
+    }
     // findByIdAndUpdate sẽ tìm, cập nhật và trả về bản ghi MỚI (vì có { new: true })
     const updatedUser = await this.userModel
-      .findByIdAndUpdate(id, updateUserDto, { new: true, runValidators: true })
+      .findByIdAndUpdate(id, changes, { new: true, runValidators: true })
       .exec();
 
+    if (!updatedUser) {
+      throw new NotFoundException(`User #${id} not found`);
+    }
+    return updatedUser;
+  }
+
+  /**
+   * [RBAC] Super Admin cấp/thu hồi permission. Chỉ áp cho tài khoản `admin`;
+   * danh sách được chuẩn hoá (bỏ giá trị lạ, bỏ trùng) trước khi lưu.
+   */
+  async setAdminPermissions(
+    id: string,
+    permissions: string[],
+  ): Promise<UserDocument> {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new NotFoundException(`Invalid ID format: ${id}`);
+    }
+    const target = await this.userModel
+      .findById(id)
+      .select('role')
+      .lean()
+      .exec();
+    if (!target) {
+      throw new NotFoundException(`User #${id} not found`);
+    }
+    if ((target as { role?: string }).role !== 'admin') {
+      throw new BadRequestException(
+        'Permissions can only be granted to admin accounts',
+      );
+    }
+    const updatedUser = await this.userModel
+      .findByIdAndUpdate(
+        id,
+        { $set: { permissions: normalizePermissions(permissions) } },
+        { new: true, runValidators: true },
+      )
+      .exec();
     if (!updatedUser) {
       throw new NotFoundException(`User #${id} not found`);
     }

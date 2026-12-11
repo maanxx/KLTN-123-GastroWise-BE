@@ -18,6 +18,11 @@ import { UpdateReviewDto } from './dto/update-review.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import {
+  PermissionsGuard,
+  RequirePermissions,
+  hasPermission,
+} from '@shared/rbac';
 
 @Controller('reviews')
 export class ReviewsController {
@@ -80,11 +85,8 @@ export class ReviewsController {
       throw new NotFoundException(`Review với ID "${id}" không tồn tại.`);
     }
 
-    const isAdmin =
-      user?.role === 'admin' ||
-      user?.role === 'super_admin' ||
-      user?.roles?.includes('admin') ||
-      user?.roles?.includes('super_admin');
+    // [RBAC] Kiểm duyệt review của người khác cần reviews.moderate (super_admin luôn có).
+    const isAdmin = hasPermission(user, 'reviews.moderate');
     const isOwner =
       review.userId &&
       review.userId.toString() === (user?._id || user?.sub)?.toString();
@@ -116,11 +118,8 @@ export class ReviewsController {
       throw new NotFoundException(`Review với ID "${id}" không tồn tại.`);
     }
 
-    const isAdmin =
-      user?.role === 'admin' ||
-      user?.role === 'super_admin' ||
-      user?.roles?.includes('admin') ||
-      user?.roles?.includes('super_admin');
+    // [RBAC] Kiểm duyệt review của người khác cần reviews.moderate (super_admin luôn có).
+    const isAdmin = hasPermission(user, 'reviews.moderate');
     const isOwner =
       review.userId &&
       review.userId.toString() === (user?._id || user?.sub)?.toString();
@@ -137,8 +136,9 @@ export class ReviewsController {
   /**
    * [P0-002 FIX] Quét và cập nhật dữ liệu sentiment - Chỉ dành cho Quản trị viên
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('system.maintenance')
   @Post('migrate-sentiment')
   async migrateOldData() {
     return this.reviewsService.updateAllReviewsSentiment();

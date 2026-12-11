@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { UsersService } from '../users/users.service';
+import { effectivePermissions } from '@shared/rbac';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -49,6 +50,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       sub: userId,
       email: user.email || payload.email,
       role: user.role || payload.role || 'user',
+      // Loaded from the database on every request, so a revoked permission
+      // stops working on the next call (no token refresh needed).
+      permissions: effectivePermissions(user.role, (user as any).permissions),
       status: user.status,
     };
   }

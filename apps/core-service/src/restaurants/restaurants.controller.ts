@@ -34,6 +34,12 @@ import { OptionalJwtAuthGuard } from '../auth/optional-jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import {
+  OwnerScoped,
+  PermissionsGuard,
+  RequirePermissions,
+} from '@shared/rbac';
+import type { RestaurantActor } from './restaurants.service';
 import { parseValidCoordinatePair } from '@shared/utils/geo.utils';
 import {
   MAX_FOOD_IMAGE_BYTES,
@@ -47,10 +53,14 @@ export class RestaurantsController {
     @Optional() private readonly jwtService?: JwtService,
   ) {}
 
-  private extractActor(req: any): { userId?: string; role?: string } {
+  private extractActor(req: any): RestaurantActor {
     return {
       userId: req?.user?.userId || req?.user?.sub,
       role: req?.user?.role || 'user',
+      // [RBAC] Loaded from the database by JwtStrategy on every request.
+      permissions: Array.isArray(req?.user?.permissions)
+        ? req.user.permissions
+        : [],
     };
   }
 
@@ -92,8 +102,10 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Thêm quán mới (Yêu cầu quyền Admin hoặc Owner)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin', 'owner')
+  @RequirePermissions('restaurants.create')
+  @OwnerScoped()
   @Post()
   create(@Req() req: any, @Body() createRestaurantDto: CreateRestaurantDto) {
     return this.restaurantsService.create(
@@ -256,8 +268,10 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Thêm món ăn vào thực đơn quán (Admin hoặc Owner)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin', 'owner')
+  @RequirePermissions('menu.create')
+  @OwnerScoped()
   @Post(':id/menu')
   createMenuItem(
     @Req() req: any,
@@ -274,8 +288,10 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Sửa món ăn trong thực đơn (Admin hoặc Owner)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin', 'owner')
+  @RequirePermissions('menu.update')
+  @OwnerScoped()
   @Patch('menu/:menuId')
   updateMenuItem(
     @Req() req: any,
@@ -292,8 +308,10 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Xóa món ăn khỏi thực đơn (Admin hoặc Owner)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin', 'owner')
+  @RequirePermissions('menu.delete')
+  @OwnerScoped()
   @Delete('menu/:menuId')
   deleteMenuItem(@Req() req: any, @Param('menuId') menuId: string) {
     return this.restaurantsService.deleteMenuItem(
@@ -340,8 +358,9 @@ export class RestaurantsController {
    * [TASK-P2-02 & TASK-SEC-02] Kích hoạt đồng bộ ma trận tương tác sang AI microservice để huấn luyện lại SVD
    * POST /restaurants/recommender/sync-cf (Chỉ Quản trị viên Admin)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('system.maintenance')
   @Post('recommender/sync-cf')
   syncInteractionsToAi() {
     return this.restaurantsService.syncInteractionsToAi();
@@ -351,8 +370,9 @@ export class RestaurantsController {
    * [M10.3] Dry-run restaurant data quality validation & normalization preview (Admin only)
    * POST /restaurants/data-quality/validate
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('data_quality.preview')
   @Post('data-quality/validate')
   validateDataQuality(@Body() dto: ValidateRestaurantDataQualityDto) {
     return this.restaurantsService.validateDataQuality(dto);
@@ -362,8 +382,9 @@ export class RestaurantsController {
    * [M13.3] Restaurants awaiting admin review (quarantined imports, owner submissions).
    * GET /restaurants/admin/review-queue?page=1&limit=20
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('data_quality.preview')
   @Get('admin/review-queue')
   getReviewQueue(@Query() query: QueryReviewQueueDto) {
     return this.restaurantsService.getReviewQueue(query.page, query.limit);
@@ -373,6 +394,8 @@ export class RestaurantsController {
    * [M13.3] Approve or reject a restaurant awaiting review (admin, super_admin).
    * PATCH /restaurants/:id/review  { decision: 'approve' | 'reject', note? }
    */
+  // [RBAC] approve -> data_quality.approve, reject -> data_quality.reject:
+  // checked in RestaurantsService.reviewRestaurant (depends on the body).
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin')
   @Patch(':id/review')
@@ -393,8 +416,9 @@ export class RestaurantsController {
    * [M13.3] Review decisions recorded for a restaurant.
    * GET /restaurants/:id/review-history
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('data_quality.preview')
   @Get(':id/review-history')
   getReviewHistory(@Param('id') id: string) {
     return this.restaurantsService.getReviewHistory(id);
@@ -412,8 +436,10 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Cập nhật thông tin quán ăn (Admin hoặc Owner)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin', 'owner')
+  @RequirePermissions('restaurants.update')
+  @OwnerScoped()
   @Patch(':id')
   update(
     @Req() req: any,
@@ -430,8 +456,9 @@ export class RestaurantsController {
   /**
    * [TASK-SEC-02] Xóa quán ăn (Chỉ Admin)
    */
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
   @Roles('admin')
+  @RequirePermissions('restaurants.delete')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.restaurantsService.remove(id);

@@ -51,6 +51,8 @@ describe('JwtStrategy (Planning Service)', () => {
       sub: 'user-id-789',
       email: 'planner@gastrowise.com',
       role: 'user',
+      // [RBAC] no stored permissions -> none in effect
+      permissions: [],
       status: 'active',
     });
   });

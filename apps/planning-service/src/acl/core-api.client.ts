@@ -265,20 +265,27 @@ export class CoreApiClient {
   async getUserAuthStatus(
     userId: string,
     correlationId?: string,
-  ): Promise<{ userId: string; status: string; role?: string }> {
+  ): Promise<{
+    userId: string;
+    status: string;
+    role?: string;
+    permissions?: string[];
+  }> {
     const startTime = Date.now();
     const cid = correlationId || randomUUID();
     const url = `${this.baseUrl}/api/v1/internal/users/${encodeURIComponent(userId)}/auth-status`;
 
     try {
       const response = await firstValueFrom(
-        this.httpService.get<{ userId: string; status: string; role?: string }>(
-          url,
-          {
-            headers: this.getHeaders(cid),
-            timeout: 3000,
-          },
-        ),
+        this.httpService.get<{
+          userId: string;
+          status: string;
+          role?: string;
+          permissions?: string[];
+        }>(url, {
+          headers: this.getHeaders(cid),
+          timeout: 3000,
+        }),
       );
       return response.data;
     } catch (err: any) {

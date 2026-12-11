@@ -3,6 +3,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { CoreApiClient } from '../acl/core-api.client';
+import { effectivePermissions } from '@shared/rbac';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -46,6 +47,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       sub: payload.sub,
       email: payload.email,
       role: authStatus.role || payload.role || 'user',
+      // [RBAC] Synced from Core auth-status on every request; the role from
+      // Core (not the token) decides whether the list is effective.
+      permissions: effectivePermissions(
+        authStatus.role || payload.role,
+        authStatus.permissions,
+      ),
       status: authStatus.status,
     };
   }

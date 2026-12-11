@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ReviewsService } from './reviews.service';
+import { AdminReviewsController } from './admin-reviews.controller';
 import { ReviewsController } from './reviews.controller';
 import { Review, ReviewSchema } from './schemas/review.schema';
 import {
@@ -21,7 +22,7 @@ import { InteractionsModule } from '../interactions/interactions.module';
     TasteDnaModule,
     InteractionsModule,
   ],
-  controllers: [ReviewsController],
+  controllers: [ReviewsController, AdminReviewsController],
   providers: [ReviewsService],
   exports: [ReviewsService],
 })

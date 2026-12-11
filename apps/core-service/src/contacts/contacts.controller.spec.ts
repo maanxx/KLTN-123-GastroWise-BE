@@ -67,10 +67,13 @@ describe('ContactsController (RBAC & Audit Protection)', () => {
   });
 
   describe('findAll (Admin RBAC)', () => {
-    it('should have JwtAuthGuard and RolesGuard applied with admin role', () => {
+    it('should have JwtAuthGuard, RolesGuard and PermissionsGuard applied with admin role and contacts.read', () => {
       const guards = Reflect.getMetadata('__guards__', controller.findAll);
       expect(guards).toBeDefined();
-      expect(guards.length).toBe(2);
+      expect(guards.length).toBe(3);
+      expect(
+        Reflect.getMetadata('requiredAdminPermissions', controller.findAll),
+      ).toEqual(['contacts.read']);
 
       const roles = Reflect.getMetadata('roles', controller.findAll);
       expect(roles).toEqual(['admin']);
@@ -85,10 +88,16 @@ describe('ContactsController (RBAC & Audit Protection)', () => {
   });
 
   describe('updateStatus (Admin RBAC & Audit Integrity)', () => {
-    it('should have JwtAuthGuard and RolesGuard applied with admin role', () => {
+    it('should have JwtAuthGuard, RolesGuard and PermissionsGuard applied with admin role and contacts.manage', () => {
       const guards = Reflect.getMetadata('__guards__', controller.updateStatus);
       expect(guards).toBeDefined();
-      expect(guards.length).toBe(2);
+      expect(guards.length).toBe(3);
+      expect(
+        Reflect.getMetadata(
+          'requiredAdminPermissions',
+          controller.updateStatus,
+        ),
+      ).toEqual(['contacts.manage']);
 
       const roles = Reflect.getMetadata('roles', controller.updateStatus);
       expect(roles).toEqual(['admin']);
@@ -125,10 +134,13 @@ describe('ContactsController (RBAC & Audit Protection)', () => {
   });
 
   describe('remove (Admin RBAC)', () => {
-    it('should have JwtAuthGuard and RolesGuard applied with admin role', () => {
+    it('should have JwtAuthGuard, RolesGuard and PermissionsGuard applied with admin role and contacts.manage', () => {
       const guards = Reflect.getMetadata('__guards__', controller.remove);
       expect(guards).toBeDefined();
-      expect(guards.length).toBe(2);
+      expect(guards.length).toBe(3);
+      expect(
+        Reflect.getMetadata('requiredAdminPermissions', controller.remove),
+      ).toEqual(['contacts.manage']);
 
       const roles = Reflect.getMetadata('roles', controller.remove);
       expect(roles).toEqual(['admin']);
