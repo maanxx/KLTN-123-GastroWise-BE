@@ -5,6 +5,7 @@ import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
 import { ReviewsModule } from './reviews/reviews.module';
+import { OwnerReviewsModule } from './owner-reviews/owner-reviews.module';
 import { FavoritesModule } from './favorites/favorites.module';
 import { ContactsModule } from './contacts/contacts.module';
 import { InteractionsModule } from './interactions/interactions.module';
@@ -38,6 +39,7 @@ import { resolveServiceMongoUri } from '@shared/database/mongo-uri.util';
     AuthModule,
     RestaurantsModule,
     ReviewsModule,
+    OwnerReviewsModule,
     FavoritesModule,
     ContactsModule,
     InteractionsModule,
