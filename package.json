@@ -37,7 +37,8 @@
     "migrate:down": "ts-node -r tsconfig-paths/register scripts/migrations/cli.ts down",
     "ingest:restaurants": "ts-node -r tsconfig-paths/register scripts/ingestion/ingest.ts",
     "ingest:food-dataset": "ts-node -r tsconfig-paths/register scripts/ingestion/ingest-food-dataset.ts",
-    "seed:demo": "ts-node -r tsconfig-paths/register scripts/seeding/seed-demo.ts"
+    "seed:demo": "ts-node -r tsconfig-paths/register scripts/seeding/seed-demo.ts",
+    "seed:demo-accounts": "ts-node -r tsconfig-paths/register scripts/seeding/seed-demo-accounts.ts"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
