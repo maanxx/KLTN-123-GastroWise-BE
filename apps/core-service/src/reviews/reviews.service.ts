@@ -24,6 +24,26 @@ import {
   formatRestaurantTagsString,
   normalizeRestaurantRating,
 } from '@shared/utils/restaurant-normalizer.util';
+import {
+  isUnverifiedRestaurant,
+  unverifiedRestaurantFilter,
+} from '../restaurants/restaurant-visibility';
+
+/**
+ * Reviews anyone may read: moderation states (hidden, pending) stay with
+ * moderators and are never sent by the public read endpoints.
+ * Returns a new object on every call (Mongoose may cast filters in place).
+ */
+export function publicReviewFilter(): Record<string, unknown> {
+  return { status: { $nin: ['hidden', 'pending'] } };
+}
+
+const PUBLIC_REVIEW_PAGE_LIMIT = 100;
+
+export interface ReviewListOptions {
+  /** Moderator listing (/admin/reviews): every status, client status filter honoured. */
+  includeNonPublic?: boolean;
+}
 
 @Injectable()
 export class ReviewsService {
@@ -265,147 +285,68 @@ export class ReviewsService {
   async findByRestaurantUrl(url: string): Promise<Review[]> {
     if (!url) return [];
     return this.reviewModel
-      .find({ urlGoc: url })
+      .find({ urlGoc: url, ...publicReviewFilter() })
       .sort({ isFeatured: -1, createdAt: -1 })
       .exec();
   }
 
+  /**
+   * Public reviews of one restaurant. A restaurant that does not exist or is
+   * not public answers 404; one without reviews answers an empty list.
+   */
   async findByRestaurantId(idOrSlug: string): Promise<Review[]> {
-    let targetId: any = idOrSlug;
-    let targetName = 'Nhà hàng';
-    let targetCuisine = 'Món ăn';
-
-    if (
-      !Types.ObjectId.isValid(idOrSlug) ||
-      !/^[0-9a-fA-F]{24}$/.test(idOrSlug)
-    ) {
-      const restaurant = await this.restaurantModel
-        .findOne({
-          $or: [
-            { slug: idOrSlug },
-            { urlGoc: { $regex: `${idOrSlug}$`, $options: 'i' } },
-          ],
-        })
-        .exec();
-      if (!restaurant)
-        return this.generateFallbackReviews(
-          idOrSlug,
-          'Nhà hàng ẩm thực',
-          'Món ăn Sài Gòn',
-        );
-      targetId = restaurant._id;
-      targetName = restaurant.tenQuan || 'Nhà hàng';
-      targetCuisine =
-        formatRestaurantTagsString(restaurant.tags) || 'Món ngon';
-    } else {
-      const restaurant = await this.restaurantModel.findById(idOrSlug).exec();
-      if (restaurant) {
-        targetName = restaurant.tenQuan || 'Nhà hàng';
-        targetCuisine =
-          formatRestaurantTagsString(restaurant.tags) || 'Món ngon';
-      }
+    const isObjectId =
+      Types.ObjectId.isValid(idOrSlug) && /^[0-9a-fA-F]{24}$/.test(idOrSlug);
+    const restaurant = isObjectId
+      ? await this.restaurantModel.findById(idOrSlug).exec()
+      : await this.restaurantModel
+          .findOne({
+            $or: [
+              { slug: idOrSlug },
+              {
+                urlGoc: {
+                  $regex: `${escapeRegex(idOrSlug)}$`,
+                  $options: 'i',
+                },
+              },
+            ],
+          })
+          .exec();
+    if (!restaurant || isUnverifiedRestaurant(restaurant)) {
+      throw new NotFoundException(`Không tìm thấy nhà hàng "${idOrSlug}"`);
     }
 
-    const reviews = await this.reviewModel
-      .find({ restaurantId: targetId })
+    return this.reviewModel
+      .find({ restaurantId: restaurant._id, ...publicReviewFilter() })
       .sort({ isFeatured: -1, createdAt: -1 })
       .exec();
-
-    if (!reviews || reviews.length === 0) {
-      return this.generateFallbackReviews(targetId, targetName, targetCuisine);
-    }
-
-    return reviews;
   }
 
-  private generateFallbackReviews(
-    restaurantId: any,
-    name: string,
-    cuisine: string,
-  ) {
-    const mockUsers = [
-      {
-        name: 'Nguyễn Thanh Tùng',
-        avatar:
-          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&q=80',
-        score: 5,
-        comment: `Món ăn ở ${name} cực kỳ đậm vị và vừa miệng. Nước dùng thanh ngọt, nguyên liệu tươi ngon. Rất đáng thử!`,
-        label: 'POSITIVE',
-        sentiment: 0.95,
-        tags: ['#monngon', '#ngonmieng', '#hai_long'],
-      },
-      {
-        name: 'Trần Thị Mai Phương',
-        avatar:
-          'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&q=80',
-        score: 5,
-        comment: `Không gian quán sạch sẽ, thoáng mát. Nhân viên phục vụ rất nhiệt tình và chu đáo. Đồ ăn ra nhanh nóng hổi.`,
-        label: 'POSITIVE',
-        sentiment: 0.92,
-        tags: ['#phucvutot', '#khonggian_dep', '#sachse'],
-      },
-      {
-        name: 'Lê Hoàng Nam',
-        avatar:
-          'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&q=80',
-        score: 4,
-        comment: `Vị món ăn vừa ăn, giá cả hợp lý so với mặt bằng trung tâm. Sẽ cùng gia đình quay lại ủng hộ tiếp.`,
-        label: 'POSITIVE',
-        sentiment: 0.85,
-        tags: ['#giacahoply', '#chatluong'],
-      },
-      {
-        name: 'Phạm Bảo Ngọc',
-        avatar:
-          'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=120&q=80',
-        score: 5,
-        comment: `Hương vị chuẩn ẩm thực Sài Gòn! Nước chấm pha rất ngon và độc đáo. Đánh giá 5 sao cho chất lượng.`,
-        label: 'POSITIVE',
-        sentiment: 0.98,
-        tags: ['#chuanvi', '#dacsan'],
-      },
-      {
-        name: 'Đặng Minh Trí',
-        avatar:
-          'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&q=80',
-        score: 4,
-        comment: `Quán đông khách vào giờ cao điểm nên chờ khoảng 10 phút, bù lại chất lượng món ăn tuyệt vời xứng đáng chờ đợi.`,
-        label: 'NEUTRAL',
-        sentiment: 0.75,
-        tags: ['#dongkhach', '#chatluong'],
-      },
-    ];
-
-    return mockUsers.map((user, idx) => ({
-      _id: new Types.ObjectId(),
-      restaurantId: restaurantId,
-      tenQuan: name,
-      urlGoc: '',
-      tenNguoiDung: user.name,
-      avatarUrl: user.avatar,
-      soDiem: user.score,
-      diemReview: user.score,
-      noiDung: user.comment,
-      images: [],
-      likes: 12 + idx,
-      aiSentimentLabel: user.label,
-      aiSentimentScore: user.sentiment,
-      hashtags: user.tags,
-      createdAt: new Date(Date.now() - (idx + 1) * 86400000 * 2),
-    })) as any;
-  }
-
-  async getAllReviews(query: any = {}) {
-    const page = parseInt(query.page, 10) || 1;
-    const limit = parseInt(query.limit, 10) || 10;
+  async getAllReviews(query: any = {}, options: ReviewListOptions = {}) {
+    const includeNonPublic = options.includeNonPublic === true;
+    const page = Math.max(parseInt(query.page, 10) || 1, 1);
+    let limit = Math.max(parseInt(query.limit, 10) || 10, 1);
+    if (!includeNonPublic) limit = Math.min(limit, PUBLIC_REVIEW_PAGE_LIMIT);
     const skip = (page - 1) * limit;
 
     const filter: any = {};
     if (query.sentiment && query.sentiment !== 'all') {
       filter.aiSentimentLabel = query.sentiment;
     }
-    if (query.status && query.status !== 'all') {
-      filter.status = query.status;
+    if (includeNonPublic) {
+      if (query.status && query.status !== 'all') {
+        filter.status = query.status;
+      }
+    } else {
+      // Public listing: never moderation states, never reviews of a
+      // restaurant whose own page is hidden (pending, flagged, rejected).
+      Object.assign(filter, publicReviewFilter());
+      const nonPublicRestaurantIds = await this.restaurantModel
+        .distinct('_id', unverifiedRestaurantFilter())
+        .exec();
+      if (nonPublicRestaurantIds.length > 0) {
+        filter.restaurantId = { $nin: nonPublicRestaurantIds };
+      }
     }
     if (query.isFeatured === 'true' || query.isFeatured === true) {
       filter.isFeatured = true;
@@ -871,4 +812,8 @@ export class ReviewsService {
       hiddenCount: item.hiddenCount || 0,
     };
   }
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

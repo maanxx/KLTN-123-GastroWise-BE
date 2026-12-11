@@ -19,6 +19,6 @@ export class AdminReviewsController {
   @RequirePermissions('reviews.read')
   @Get('reviews')
   listReviews(@Query() query: any) {
-    return this.reviewsService.getAllReviews(query);
+    return this.reviewsService.getAllReviews(query, { includeNonPublic: true });
   }
 }
