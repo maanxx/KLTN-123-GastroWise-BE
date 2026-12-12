@@ -58,6 +58,17 @@ export function isUnverifiedRestaurant(doc: unknown): boolean {
   );
 }
 
+/** Mongo form of isUnverifiedRestaurant (new object on every call). */
+export function unverifiedRestaurantFilter(): Record<string, unknown> {
+  return {
+    $or: [
+      { status: 'pending' },
+      { requiresManualReview: true },
+      { reviewStatus: 'rejected' },
+    ],
+  };
+}
+
 export function isPubliclyListedRestaurant(doc: unknown): boolean {
   if (isUnverifiedRestaurant(doc)) {
     return false;
