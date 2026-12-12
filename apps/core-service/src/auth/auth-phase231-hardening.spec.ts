@@ -11,7 +11,6 @@ import { AuthService } from './auth.service';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
 import {
   AVATAR_UPLOAD_DIR,
-  generateSafeAvatarFilename,
   hasValidImageMagicBytes,
   isAllowedAvatarFile,
   MAX_AVATAR_FILE_SIZE_BYTES,
@@ -165,7 +164,6 @@ describe('Phase 2.3.1 Security Hardening (OTP Lockout, Avatar Upload, Regex & Pa
   };
 
   let authService: AuthService;
-  let authController: AuthController;
 
   beforeEach(async () => {
     usersStore.clear();
@@ -187,7 +185,6 @@ describe('Phase 2.3.1 Security Hardening (OTP Lockout, Avatar Upload, Regex & Pa
     }).compile();
 
     authService = moduleRef.get(AuthService);
-    authController = moduleRef.get(AuthController);
   });
 
   describe('1. Atomic OTP Lockout & Single-Use Consumption', () => {
@@ -346,9 +343,8 @@ describe('Phase 2.3.1 Security Hardening (OTP Lockout, Avatar Upload, Regex & Pa
       expect(isAllowedAvatarFile('avatar.svg', 'image/svg+xml')).toBe(false);
       expect(isAllowedAvatarFile('shell.php', 'image/png')).toBe(false);
       expect(isAllowedAvatarFile('photo.jpg', 'image/jpeg')).toBe(true);
-
-      const safeName = generateSafeAvatarFilename('image/png');
-      expect(safeName).toMatch(/^[0-9a-f-]{36}\.png$/);
+      // File names are no longer derived from the upload: avatars are stored
+      // in GridFS under a server-generated ObjectId (avatar.controller.spec).
     });
 
     it('validates image magic bytes and rejects oversized or spoofed files while preserving upload response contract', () => {
@@ -378,15 +374,14 @@ describe('Phase 2.3.1 Security Hardening (OTP Lockout, Avatar Upload, Regex & Pa
         }),
       ).toThrow(BadRequestException);
 
-      const res = authController.uploadAvatar({
-        filename: 'server-uuid.png',
-        mimetype: 'image/png',
-        size: validPng.length,
-        buffer: validPng,
-      } as Express.Multer.File);
-      expect(res).toEqual({
-        picture: 'http://localhost:8080/uploads/avatars/server-uuid.png',
-      });
+      // Detected type is returned so only server-verified types are stored.
+      expect(
+        verifyUploadedAvatarSignature({
+          buffer: validPng,
+          mimetype: 'image/png',
+          size: validPng.length,
+        }),
+      ).toBe('image/png');
     });
   });
 

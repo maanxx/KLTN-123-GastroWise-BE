@@ -1,11 +1,20 @@
 import { BadRequestException } from '@nestjs/common';
-import { randomUUID } from 'crypto';
-import { closeSync, mkdirSync, openSync, readSync, unlinkSync } from 'fs';
+import { closeSync, openSync, readSync, unlinkSync } from 'fs';
 import { extname, join, resolve } from 'path';
 
+/**
+ * Legacy disk location. New avatars are stored in MongoDB GridFS
+ * (see avatar-storage.service.ts); this directory is still served
+ * read-only under /uploads/ so avatar URLs saved before the switch keep
+ * working where the files still exist.
+ */
 export const UPLOADS_ROOT_DIR = resolve(process.cwd(), 'uploads');
 export const AVATAR_UPLOAD_DIR = join(UPLOADS_ROOT_DIR, 'avatars');
 export const MAX_AVATAR_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/** Public path (after the gateway origin) that serves GridFS avatars. */
+export const AVATAR_PUBLIC_PATH = '/api/v1/media/avatars';
+export const AVATAR_ID_PATTERN = /^[a-f0-9]{24}$/i;
 
 export const ALLOWED_AVATAR_MIME_TO_EXT: Readonly<Record<string, string>> = {
   'image/jpeg': '.jpg',
@@ -21,11 +30,6 @@ const ALLOWED_AVATAR_EXTENSIONS = new Set([
   '.gif',
   '.webp',
 ]);
-
-export function ensureAvatarUploadDir(): string {
-  mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
-  return AVATAR_UPLOAD_DIR;
-}
 
 export function isAllowedAvatarFile(
   originalname: string | undefined,
@@ -48,12 +52,34 @@ export function isAllowedAvatarFile(
   return ALLOWED_AVATAR_EXTENSIONS.has(ext);
 }
 
-export function generateSafeAvatarFilename(mimetype: string): string {
-  const ext = ALLOWED_AVATAR_MIME_TO_EXT[mimetype.toLowerCase()];
-  if (!ext) {
-    throw new BadRequestException('Unsupported image MIME type');
+/**
+ * Detects the image type from the file's own bytes. Returns null when the
+ * content is not one of the allowed formats, whatever the client claimed.
+ */
+export function detectImageMime(header: Buffer): string | null {
+  if (!Buffer.isBuffer(header)) return null;
+  for (const mime of Object.keys(ALLOWED_AVATAR_MIME_TO_EXT)) {
+    if (hasValidImageMagicBytes(header, mime)) return mime;
   }
-  return `${randomUUID()}${ext}`;
+  return null;
+}
+
+export function buildAvatarUrl(
+  publicBaseUrl: string,
+  avatarId: string,
+): string {
+  return `${publicBaseUrl.replace(/\/+$/, '')}${AVATAR_PUBLIC_PATH}/${avatarId}`;
+}
+
+/** Returns the GridFS id when `picture` points at a stored avatar, else null. */
+export function extractStoredAvatarId(
+  picture: string | null | undefined,
+): string | null {
+  if (!picture || typeof picture !== 'string') return null;
+  const match = picture.match(
+    /\/api\/v1\/media\/avatars\/([a-f0-9]{24})(?:[?#].*)?$/i,
+  );
+  return match ? match[1].toLowerCase() : null;
 }
 
 export function hasValidImageMagicBytes(
@@ -100,16 +126,27 @@ export function hasValidImageMagicBytes(
   return isJpeg || isPng || isGif || isWebp;
 }
 
+/**
+ * Checks size and real content of an uploaded avatar. The bytes must be an
+ * allowed image AND match the MIME type the client declared. Returns the MIME
+ * type detected from the bytes, which is the only type the server stores.
+ */
 export function verifyUploadedAvatarSignature(file: {
   path?: string;
   buffer?: Buffer;
   mimetype?: string;
   size?: number;
-}): void {
+}): string {
   if (!file) {
     throw new BadRequestException('File is required');
   }
-  if (typeof file.size === 'number' && file.size > MAX_AVATAR_FILE_SIZE_BYTES) {
+  const actualSize = Buffer.isBuffer(file.buffer)
+    ? file.buffer.length
+    : file.size;
+  if (
+    (typeof file.size === 'number' && file.size > MAX_AVATAR_FILE_SIZE_BYTES) ||
+    (typeof actualSize === 'number' && actualSize > MAX_AVATAR_FILE_SIZE_BYTES)
+  ) {
     if (file.path) {
       try {
         unlinkSync(file.path);
@@ -134,7 +171,8 @@ export function verifyUploadedAvatarSignature(file: {
     }
   }
 
-  if (!header || !hasValidImageMagicBytes(header, file.mimetype)) {
+  const detected = header ? detectImageMime(header) : null;
+  if (!detected || !file.mimetype || detected !== file.mimetype.toLowerCase()) {
     if (file.path) {
       try {
         unlinkSync(file.path);
@@ -144,4 +182,5 @@ export function verifyUploadedAvatarSignature(file: {
     }
     throw new BadRequestException('Invalid image file signature');
   }
+  return detected;
 }

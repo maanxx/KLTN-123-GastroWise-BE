@@ -10,8 +10,6 @@ import {
   Get,
   Res,
   Patch,
-  UseInterceptors,
-  UploadedFile,
   BadRequestException,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
@@ -33,15 +31,6 @@ import { Request } from 'express';
 import type { Response } from 'express'; // Import Response từ express
 import { AuthGuard } from '@nestjs/passport';
 import { UpdateProfileDto } from './dto/update-profile.dto';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import {
-  ensureAvatarUploadDir,
-  generateSafeAvatarFilename,
-  isAllowedAvatarFile,
-  MAX_AVATAR_FILE_SIZE_BYTES,
-  verifyUploadedAvatarSignature,
-} from './avatar-upload.util';
 
 interface RequestWithUser extends Request {
   user: {
@@ -121,54 +110,7 @@ export class AuthController {
     return this.authService.updateProfile(userId, updateProfileDto);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Post('avatar')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      limits: {
-        fileSize: MAX_AVATAR_FILE_SIZE_BYTES,
-        files: 1,
-      },
-      storage: diskStorage({
-        destination: (_req, _file, callback) => {
-          callback(null, ensureAvatarUploadDir());
-        },
-        filename: (_req, file, callback) => {
-          try {
-            callback(null, generateSafeAvatarFilename(file.mimetype));
-          } catch (err) {
-            callback(
-              err instanceof Error
-                ? err
-                : new BadRequestException('Invalid image file'),
-              '',
-            );
-          }
-        },
-      }),
-      fileFilter: (_req, file, callback) => {
-        if (!isAllowedAvatarFile(file.originalname, file.mimetype)) {
-          return callback(
-            new BadRequestException('Only image files are allowed!'),
-            false,
-          );
-        }
-        callback(null, true);
-      },
-    }),
-  )
-  uploadAvatar(@UploadedFile() file: Express.Multer.File) {
-    if (!file) {
-      throw new BadRequestException('File is required');
-    }
-    verifyUploadedAvatarSignature(file);
-    const publicBaseUrl = (
-      process.env.PUBLIC_GATEWAY_URL || 'http://localhost:8080'
-    ).replace(/\/+$/, '');
-    return {
-      picture: `${publicBaseUrl}/uploads/avatars/${file.filename}`,
-    };
-  }
+  // POST /auth/avatar lives in AvatarController (GridFS storage).
 
   @UseGuards(AuthRateLimitGuard)
   @AuthRateLimit({ limit: 5, windowMs: 15 * 60 * 1000, keyByEmail: true })
