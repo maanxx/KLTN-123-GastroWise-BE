@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
@@ -89,16 +90,28 @@ export class AuthService {
   }
 
   // --- HÀM ĐĂNG NHẬP ---
+  /**
+   * [Q96] An unknown email, an account without a password (Google sign-in
+   * only) and a wrong password all answer the same 401 "Invalid credentials",
+   * and all three run one bcrypt comparison, so neither the response nor its
+   * timing tells whether the email is registered. Only a caller who knows the
+   * right password learns account state (banned -> 403).
+   */
   async login(loginDto: LoginDto) {
-    // 1. Tìm user bằng email đã chuẩn hóa
-    const user: UserDocument = await this.usersService.findOneByEmail(
-      normalizeEmail(loginDto.email),
-    );
+    // 1. Tìm user bằng email đã chuẩn hóa (không tìm thấy -> null, không 404)
+    const user = await this._findUserForLogin(loginDto.email);
+    const storedHash =
+      typeof user?.password === 'string' && user.password.length > 0
+        ? user.password
+        : null;
 
-    // 2. So sánh mật khẩu
-    const isMatch = await bcrypt.compare(loginDto.password, user.password);
-    if (!isMatch) {
-      throw new UnauthorizedException('Invalid credentials');
+    // 2. So sánh mật khẩu (luôn chạy bcrypt, kể cả khi không có tài khoản)
+    const isMatch = await bcrypt.compare(
+      typeof loginDto.password === 'string' ? loginDto.password : '',
+      storedHash ?? (await this._getDummyPasswordHash()),
+    );
+    if (!user || !storedHash || !isMatch) {
+      throw new UnauthorizedException(AuthService.INVALID_CREDENTIALS);
     }
 
     if (user.status === 'banned') {
@@ -207,6 +220,28 @@ export class AuthService {
 
   private async _hashRefreshToken(refreshToken: string): Promise<string> {
     return this._hashData(this._digestTokenForBcrypt(refreshToken));
+  }
+
+  private static readonly INVALID_CREDENTIALS = 'Invalid credentials';
+
+  /** Bcrypt hash of a random throw-away value, same cost as stored passwords. */
+  private dummyPasswordHash?: Promise<string>;
+
+  private _getDummyPasswordHash(): Promise<string> {
+    this.dummyPasswordHash ??= this._hashData(randomBytes(32).toString('hex'));
+    return this.dummyPasswordHash;
+  }
+
+  private async _findUserForLogin(
+    email: unknown,
+  ): Promise<UserDocument | null> {
+    if (typeof email !== 'string') return null;
+    try {
+      return await this.usersService.findOneByEmail(normalizeEmail(email));
+    } catch (err: unknown) {
+      if (err instanceof NotFoundException) return null;
+      throw err;
+    }
   }
 
   private async _hashData(data: string): Promise<string> {
