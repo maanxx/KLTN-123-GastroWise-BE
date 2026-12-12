@@ -410,6 +410,9 @@ describe('[HTTP] /admin/owner/reviews (real JwtStrategy, RolesGuard, ValidationP
     });
 
   beforeAll(async () => {
+    // Since granular RBAC (#54) an admin has no default grants: the review
+    // moderation API needs an explicit reviews.moderate (super_admin has all).
+    const grants: Record<string, string[]> = { admin: ['reviews.moderate'] };
     for (const [key, role] of [
       ['super', 'super_admin'],
       ['admin', 'admin'],
@@ -423,6 +426,7 @@ describe('[HTTP] /admin/owner/reviews (real JwtStrategy, RolesGuard, ValidationP
         email: `${key}@local.gastrowise.test`,
         role,
         status: 'active',
+        permissions: grants[key] ?? [],
       });
       ids[key] = String(_id);
     }
