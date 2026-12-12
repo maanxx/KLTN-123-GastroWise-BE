@@ -410,18 +410,23 @@ describe('[HTTP] /admin/owner/reviews (real JwtStrategy, RolesGuard, ValidationP
     });
 
   beforeAll(async () => {
-    for (const [key, role] of [
-      ['super', 'super_admin'],
-      ['admin', 'admin'],
-      ['ownerA', 'owner'],
-      ['ownerB', 'owner'],
-      ['user', 'user'],
-    ]) {
+    // Since granular RBAC (#54) moderating someone else's review needs the
+    // reviews.moderate permission (super_admin has every permission); admins get
+    // no permission by default.
+    for (const [key, role, permissions] of [
+      ['super', 'super_admin', []],
+      ['admin', 'admin', ['reviews.moderate']],
+      ['adminNoModerate', 'admin', ['reviews.read']],
+      ['ownerA', 'owner', []],
+      ['ownerB', 'owner', []],
+      ['user', 'user', []],
+    ] as const) {
       const _id = new Types.ObjectId();
       users.set(String(_id), {
         _id,
         email: `${key}@local.gastrowise.test`,
         role,
+        permissions: [...permissions],
         status: 'active',
       });
       ids[key] = String(_id);
@@ -678,4 +683,23 @@ describe('[HTTP] /admin/owner/reviews (real JwtStrategy, RolesGuard, ValidationP
       expect((await call(who, 'GET', '/api/v1/reviews/all')).status).toBe(200);
     },
   );
+
+  it('admin without reviews.moderate cannot hide or delete a review through /reviews', async () => {
+    const patch = await call(
+      'adminNoModerate',
+      'PATCH',
+      `/api/v1/reviews/${reviewA._id}`,
+      { status: 'hidden' },
+    );
+    expect(patch.status).toBe(403);
+    const del = await call(
+      'adminNoModerate',
+      'DELETE',
+      `/api/v1/reviews/${reviewA._id}`,
+    );
+    expect(del.status).toBe(403);
+    expect(legacyReviewsService.updateReview).not.toHaveBeenCalled();
+    expect(legacyReviewsService.deleteReview).not.toHaveBeenCalled();
+    expect(reviews.store.get(String(reviewA._id)).status).toBe('active');
+  });
 });
