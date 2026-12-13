@@ -12,6 +12,7 @@ import { JwtStrategy } from './jwt.strategy';
 import { GoogleStrategy } from './google.strategy';
 import { RolesGuard } from './roles.guard';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
+import { resolveTrustProxySetting, TRUST_PROXY_ENV } from './guards/client-ip';
 import { parseAuthEncryptionKeyRing } from './auth-crypto.util';
 
 @Module({
@@ -48,6 +49,18 @@ export class AuthModule implements OnModuleInit {
       this.configService.get<string>('AUTH_ENCRYPTION_KEY'),
       this.configService.get<string>('AUTH_ENCRYPTION_PREVIOUS_KEYS'),
     );
+
+    // Same process.env the rate-limit guards read (Q161).
+    const trustProxy = resolveTrustProxySetting(process.env);
+    if (trustProxy.invalid) {
+      this.logger.warn(
+        `${TRUST_PROXY_ENV} is not one of render, none, false: rate limits use the TCP peer as the client IP.`,
+      );
+    } else {
+      this.logger.log(
+        `Rate limit client IP: trust proxy mode "${trustProxy.mode}" (${trustProxy.reason}).`,
+      );
+    }
 
     if (
       this.configService.get<string>('NODE_ENV') === 'production' &&

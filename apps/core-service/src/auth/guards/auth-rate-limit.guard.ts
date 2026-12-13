@@ -4,11 +4,18 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   Optional,
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { normalizeEmail } from '@shared/utils/email.util';
+import {
+  describeClientIpChain,
+  resolveClientIp,
+  resolveTrustProxySetting,
+} from './client-ip';
+import type { TrustProxyMode } from './client-ip';
 
 export const AUTH_RATE_LIMIT_KEY = 'auth_rate_limit';
 
@@ -31,15 +38,26 @@ interface RateLimitBucket {
  * In-memory per-IP and per-account/user rate limiter for Core Service auth endpoints.
  * Limitation: in-memory state is per-instance; multi-instance horizontal scaling
  * requires a shared store (e.g., Redis) for globally synchronized counters.
+ *
+ * The client IP comes from ./client-ip (Q161): the TCP peer, or on Render the
+ * address Render's edge vouches for. A client-sent X-Forwarded-For is never
+ * used as the key.
  */
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
   private readonly buckets = new Map<string, RateLimitBucket>();
+  private readonly logger = new Logger(AuthRateLimitGuard.name);
+  private readonly trustProxyMode: TrustProxyMode;
+  private chainLogged = false;
 
   constructor(
     private readonly reflector: Reflector,
     @Optional() private readonly nowFn: () => number = () => Date.now(),
-  ) {}
+    @Optional() trustProxyMode?: TrustProxyMode,
+  ) {
+    this.trustProxyMode =
+      trustProxyMode ?? resolveTrustProxySetting(process.env).mode;
+  }
 
   resetStore(): void {
     this.buckets.clear();
@@ -131,18 +149,7 @@ export class AuthRateLimitGuard implements CanActivate {
     },
     options: AuthRateLimitOptions,
   ): string[] {
-    const rawForwarded = req?.headers?.['x-forwarded-for'];
-    const forwardedIp = Array.isArray(rawForwarded)
-      ? rawForwarded[0]
-      : typeof rawForwarded === 'string'
-        ? rawForwarded.split(',')[0]
-        : '';
-    const clientIp = (
-      req?.ip ||
-      forwardedIp ||
-      req?.socket?.remoteAddress ||
-      'unknown'
-    ).trim();
+    const clientIp = this.clientIp(req);
 
     const keys = [`${routeId}:ip:${clientIp}`];
 
@@ -162,6 +169,32 @@ export class AuthRateLimitGuard implements CanActivate {
     }
 
     return keys;
+  }
+
+  /**
+   * The TCP peer is `req.socket.remoteAddress`; `req.ip` only stands in when
+   * there is no socket (unit-test doubles). Express `trust proxy` is off, so
+   * the two are the same address on a real request.
+   */
+  private clientIp(req: {
+    ip?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string };
+  }): string {
+    const result = resolveClientIp(
+      req?.socket?.remoteAddress ?? req?.ip,
+      req?.headers?.['x-forwarded-for'],
+      this.trustProxyMode,
+    );
+    if (this.trustProxyMode === 'render' && !this.chainLogged) {
+      // Once per guard instance, so the Render chain can be checked in the
+      // logs after a deploy. Address kinds only, never an address.
+      this.chainLogged = true;
+      this.logger.log(
+        `Client IP chain (trust proxy: render): ${describeClientIpChain(result)}`,
+      );
+    }
+    return result.ip;
   }
 
   private pruneExpired(now: number): void {

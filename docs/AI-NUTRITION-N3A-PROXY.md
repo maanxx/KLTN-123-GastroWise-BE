@@ -91,5 +91,5 @@ npx tsc -p tsconfig.build.json --noEmit
 ## 5. Giới hạn
 
 - Hiện chưa món nào có số chính thức (cổng Q156 ở AI): Core chủ yếu trả `blockers`, và số FNDDS tham khảo khi `include_reference_values=true`.
-- Rate limit in-memory, theo từng instance. Core chưa bật `trust proxy`, nên sau proxy (Render) `req.ip` có thể là IP của proxy: giới hạn có thể thành chung cho mọi client. Đây là giới hạn sẵn có của `AuthRateLimitGuard`, chưa xác minh trên Render.
+- Rate limit in-memory, theo từng instance. IP client sau proxy Render: xem [`CORE-TRUST-PROXY.md`](CORE-TRUST-PROXY.md) (Q161). Trên Render, giới hạn tính theo IP client thật; ngoài Render, theo TCP peer.
 - Chưa có endpoint ảnh (Q160), chưa deploy Modal (Q157), chưa đặt biến trên Render.
