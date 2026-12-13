@@ -12,6 +12,7 @@ import { InteractionsModule } from './interactions/interactions.module';
 import { TasteDnaModule } from './taste-dna/taste-dna.module';
 import { HealthModule } from './health/health.module';
 import { InternalModule } from './internal/internal.module';
+import { NutritionModule } from './nutrition/nutrition.module';
 import { resolveServiceMongoUri } from '@shared/database/mongo-uri.util';
 
 @Module({
@@ -46,6 +47,7 @@ import { resolveServiceMongoUri } from '@shared/database/mongo-uri.util';
     TasteDnaModule,
     HealthModule,
     InternalModule,
+    NutritionModule,
   ],
 })
 export class AppModule {}
